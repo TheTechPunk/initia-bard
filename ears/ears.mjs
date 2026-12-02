@@ -72,7 +72,7 @@ function onInitia(m) {
 /* ---------------- the voice channel ---------------- */
 function join_(m) {
   S.allow = new Set((m.allow || []).map(String)); S.paused = !!m.paused;
-  if (m.bot) S.bot = String(m.bot);
+  if (m.botId || m.bot) S.bot = String(m.botId || m.bot);
   if (m.music) music.set(m.music);
   if (S.conn && S.want?.channelId === m.channelId && S.want?.session === m.session && S.state === "ready") { log("Already in the channel"); return report(); }
   if (S.conn) { try { S.conn.destroy(); } catch {} S.conn = null; }
