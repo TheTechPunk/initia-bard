@@ -68,12 +68,18 @@ public static class Updater {
     return new Found { version = version, build = build, file = file };
   }
 
-  public static string Verify(string file, long size, string sha) {
+  // Size and SHA-256 only (also used for the Codex mod, CodexMod.cs). null when it matches.
+  public static string Check(string file, long size, string sha) {
     var fi = new FileInfo(file);
     if (fi.Length != size) return "size " + fi.Length + ", expected " + size;
     string got;
     using (var h = SHA256.Create()) using (var s = File.OpenRead(file)) got = BitConverter.ToString(h.ComputeHash(s)).Replace("-", "").ToLowerInvariant();
-    if (got != sha) return "SHA-256 mismatch";
+    return got != sha ? "SHA-256 mismatch" : null;
+  }
+
+  public static string Verify(string file, long size, string sha) {
+    string bad = Check(file, size, sha);
+    if (bad != null) return bad;
     try { if (AssemblyName.GetAssemblyName(file).Name != "InitiaBard") return "not Initia Bard"; }
     catch { return "not a .NET program"; }
     return null;
