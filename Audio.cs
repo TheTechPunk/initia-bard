@@ -1,0 +1,147 @@
+// Lore's music in the voice channel: Initia Bard records the PC's virtual audio device (the one Pocket Bard plays
+// into, e.g. "CABLE Output") and pipes it to Lore's ears, which play it into the Discord voice channel as Lore.
+// Plain waveIn (winmm): Windows converts whatever the device runs at to 48 kHz stereo 16-bit, which is what Discord
+// wants, so no extra libraries. Started and stopped by the ears ("@bard {...}" lines on their output, Ears.cs).
+// The ears read Audio.StateFile to show the device list and what's playing in Initia.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Web.Script.Serialization;
+
+public static class Audio {
+  public const int Rate = 48000, Channels = 2, FrameBytes = Rate / 50 * Channels * 2; // one 20 ms frame
+  const int Buffers = 10;
+  public static string StateFile { get { return Path.Combine(Ears.DataDir, "audio.json"); } }
+
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  struct WAVEINCAPS { public ushort wMid, wPid; public uint vDriverVersion; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string szPname; public uint dwFormats; public ushort wChannels, wReserved1; }
+  [StructLayout(LayoutKind.Sequential, Pack = 2)]
+  struct WAVEFORMATEX { public ushort wFormatTag, nChannels; public uint nSamplesPerSec, nAvgBytesPerSec; public ushort nBlockAlign, wBitsPerSample, cbSize; }
+  // WAVEHDR (x64): lpData 0, dwBufferLength 8, dwBytesRecorded 12, dwUser 16, dwFlags 24, dwLoops 28, lpNext 32, reserved 40.
+  const int HdrSize = 48, OffLen = 8, OffRecorded = 12, OffFlags = 24, WHDR_DONE = 1, CALLBACK_EVENT = 0x50000;
+
+  [DllImport("winmm.dll")] static extern uint waveInGetNumDevs();
+  [DllImport("winmm.dll", CharSet = CharSet.Unicode)] static extern int waveInGetDevCapsW(UIntPtr id, ref WAVEINCAPS caps, uint size);
+  [DllImport("winmm.dll")] static extern int waveInOpen(out IntPtr h, uint id, ref WAVEFORMATEX fmt, IntPtr callback, IntPtr inst, uint flags);
+  [DllImport("winmm.dll")] static extern int waveInPrepareHeader(IntPtr h, IntPtr hdr, uint size);
+  [DllImport("winmm.dll")] static extern int waveInUnprepareHeader(IntPtr h, IntPtr hdr, uint size);
+  [DllImport("winmm.dll")] static extern int waveInAddBuffer(IntPtr h, IntPtr hdr, uint size);
+  [DllImport("winmm.dll")] static extern int waveInStart(IntPtr h);
+  [DllImport("winmm.dll")] static extern int waveInReset(IntPtr h);
+  [DllImport("winmm.dll")] static extern int waveInClose(IntPtr h);
+
+  static readonly object gate = new object();
+  static Thread worker; static volatile bool running; static string using_, error; static Stream sink;
+
+  // Recording devices, in Windows' order. Names are cut at 31 characters by waveIn ("CABLE Output (VB-Audio Virtual").
+  public static List<string> Devices() {
+    var list = new List<string>();
+    uint n = 0; try { n = waveInGetNumDevs(); } catch { }
+    for (uint i = 0; i < n; i++) {
+      var c = new WAVEINCAPS();
+      list.Add(waveInGetDevCapsW(new UIntPtr(i), ref c, (uint)Marshal.SizeOf(typeof(WAVEINCAPS))) == 0 ? c.szPname : "Device " + i);
+    }
+    return list;
+  }
+
+  // The device to use: the one named (exact, then by start, then contains), else the first virtual cable we know.
+  public static int Pick(List<string> devs, string want) {
+    if (!string.IsNullOrEmpty(want)) {
+      string w = want.Trim();
+      int i = devs.FindIndex(d => string.Equals(d, w, StringComparison.OrdinalIgnoreCase));
+      if (i < 0) i = devs.FindIndex(d => w.StartsWith(d, StringComparison.OrdinalIgnoreCase) || d.StartsWith(w, StringComparison.OrdinalIgnoreCase));
+      if (i < 0) i = devs.FindIndex(d => d.IndexOf(w, StringComparison.OrdinalIgnoreCase) >= 0);
+      return i;
+    }
+    string[] guesses = { "CABLE Output", "VoiceMeeter Out", "VoiceMeeter Aux Out", "Voicemeeter", "Virtual", "VB-Audio", "Line 1" };
+    foreach (var g in guesses) { int i = devs.FindIndex(d => d.IndexOf(g, StringComparison.OrdinalIgnoreCase) >= 0); if (i >= 0) return i; }
+    return -1;
+  }
+
+  // Start recording `device` into `to` (the ears' input). Replaces any capture already running.
+  public static void Start(string device, Stream to) {
+    lock (gate) {
+      Stop();
+      var devs = Devices();
+      int id = Pick(devs, device);
+      if (id < 0) { error = string.IsNullOrEmpty(device) ? "No virtual audio device found: pick the one Pocket Bard plays into" : "No recording device called \"" + device + "\""; using_ = null; WriteState(devs); BardApp.Log("Lore's music: " + error + "."); return; }
+      sink = to; running = true; error = null; using_ = devs[id];
+      int idCopy = id; string name = devs[id];
+      worker = new Thread(() => Run(idCopy, name)) { IsBackground = true, Name = "Lore music capture", Priority = ThreadPriority.AboveNormal };
+      worker.Start();
+      WriteState(devs);
+      BardApp.Log("Lore's music: recording \"" + name + "\" for the voice channel.");
+    }
+  }
+
+  public static void Stop() {
+    lock (gate) {
+      running = false;
+      var w = worker; worker = null;
+      if (w != null && w != Thread.CurrentThread) w.Join(2000);
+      if (using_ != null) BardApp.Log("Lore's music: stopped.");
+      using_ = null; sink = null;
+      WriteState(null);
+    }
+  }
+
+  static void Run(int id, string name) {
+    IntPtr h = IntPtr.Zero; var hdrs = new IntPtr[Buffers];
+    using (var ev = new AutoResetEvent(false)) {
+      try {
+        var fmt = new WAVEFORMATEX { wFormatTag = 1, nChannels = Channels, nSamplesPerSec = Rate, nAvgBytesPerSec = Rate * Channels * 2, nBlockAlign = Channels * 2, wBitsPerSample = 16, cbSize = 0 };
+        int r = waveInOpen(out h, (uint)id, ref fmt, ev.SafeWaitHandle.DangerousGetHandle(), IntPtr.Zero, CALLBACK_EVENT);
+        if (r != 0) throw new Exception("Windows wouldn't open \"" + name + "\" (waveIn error " + r + ")");
+        for (int i = 0; i < Buffers; i++) {
+          hdrs[i] = Marshal.AllocHGlobal(HdrSize);
+          for (int b = 0; b < HdrSize; b++) Marshal.WriteByte(hdrs[i], b, 0);
+          Marshal.WriteIntPtr(hdrs[i], 0, Marshal.AllocHGlobal(FrameBytes));
+          Marshal.WriteInt32(hdrs[i], OffLen, FrameBytes);
+          waveInPrepareHeader(h, hdrs[i], HdrSize);
+          waveInAddBuffer(h, hdrs[i], HdrSize);
+        }
+        waveInStart(h);
+        var buf = new byte[FrameBytes]; int next = 0;
+        while (running) {
+          ev.WaitOne(200);
+          // Buffers finish in the order they were added.
+          while (running && (Marshal.ReadInt32(hdrs[next], OffFlags) & WHDR_DONE) != 0) {
+            int n = Marshal.ReadInt32(hdrs[next], OffRecorded);
+            if (n > 0) {
+              Marshal.Copy(Marshal.ReadIntPtr(hdrs[next], 0), buf, 0, n);
+              var s = sink;
+              try { if (s != null) { s.Write(buf, 0, n); s.Flush(); } }
+              catch (Exception e) { error = "The ears stopped taking audio (" + e.Message + ")"; running = false; break; }
+            }
+            Marshal.WriteInt32(hdrs[next], OffFlags, Marshal.ReadInt32(hdrs[next], OffFlags) & ~WHDR_DONE);
+            waveInAddBuffer(h, hdrs[next], HdrSize);
+            next = (next + 1) % Buffers;
+          }
+        }
+      } catch (Exception e) {
+        error = e.Message; BardApp.Log("Lore's music: " + e.Message);
+      } finally {
+        if (h != IntPtr.Zero) {
+          waveInReset(h);
+          foreach (var p in hdrs) if (p != IntPtr.Zero) waveInUnprepareHeader(h, p, HdrSize);
+          waveInClose(h);
+        }
+        foreach (var p in hdrs) if (p != IntPtr.Zero) { Marshal.FreeHGlobal(Marshal.ReadIntPtr(p, 0)); Marshal.FreeHGlobal(p); }
+        if (error != null) { using_ = null; WriteState(null); }
+      }
+    }
+  }
+
+  // What the ears show Initia: the device list, what's recording, and the last problem.
+  public static void WriteState(List<string> devs) {
+    try {
+      Directory.CreateDirectory(Ears.DataDir);
+      var o = new Dictionary<string, object> { { "devices", devs ?? Devices() }, { "using", using_ }, { "error", error }, { "at", DateTime.UtcNow.ToString("o") } };
+      File.WriteAllText(StateFile, new JavaScriptSerializer().Serialize(o), new UTF8Encoding(false));
+    } catch { }
+  }
+}

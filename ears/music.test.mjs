@@ -1,0 +1,66 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { LivePcm, FRAME, gainFor, Music } from "./music.mjs";
+
+test("LivePcm hands out whole 20 ms frames, whatever size the pipe delivers", async () => {
+  const s = new LivePcm({ maxMs: 1000 });
+  s.feed(Buffer.alloc(FRAME + 100, 1));
+  s.feed(Buffer.alloc(FRAME - 100, 2));
+  const got = [];
+  s.on("data", (c) => got.push(c.length));
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(got, [FRAME, FRAME]);
+  s.destroy();
+});
+
+test("LivePcm drops the oldest audio past the limit, so delay never builds up", () => {
+  const s = new LivePcm({ maxMs: 100 }); // 5 frames
+  for (let i = 0; i < 12; i++) s.feed(Buffer.alloc(FRAME, i));
+  assert.equal(s.q.length, 5);
+  assert.equal(s.dropped, 7);
+  assert.equal(s.q[0][0], 7); // the newest five survive
+  s.destroy();
+});
+
+test("volume slider is squared and clamped", () => {
+  assert.equal(gainFor(0), 0);
+  assert.equal(gainFor(100), 1);
+  assert.equal(gainFor(50), 0.25);
+  assert.equal(gainFor(250), 1);
+  assert.equal(gainFor("x"), 0);
+});
+
+test("Music asks Initia Bard to record only while on and in the channel, and ducks under voices", () => {
+  const asks = [];
+  const m = new Music({ bard: (o) => asks.push(o) });
+  m.set({ on: true, volume: 80, device: "CABLE Output" });
+  assert.deepEqual(asks, []); // not in a channel yet
+  const fakePlayer = { play() {}, stop() {}, on() {} };
+  m.player = fakePlayer;
+  m.attach({ subscribe() {} });
+  assert.deepEqual(asks, [{ music: "start", device: "CABLE Output" }]);
+  assert.ok(Math.abs(m.target() - 0.64) < 1e-9);
+  m.voice(true);
+  assert.ok(m.target() < 0.64 * 0.5);
+  m.set({ duck: false });
+  assert.ok(Math.abs(m.target() - 0.64) < 1e-9);
+  m.set({ on: false });
+  assert.deepEqual(asks.at(-1), { music: "stop" });
+  assert.equal(m.status().player, "off");
+  clearInterval(m.timer);
+});
+
+test("live PCM turns into Opus packets Discord can take (opusscript encoder)", async () => {
+  const { createAudioResource, StreamType } = await import("@discordjs/voice");
+  const s = new LivePcm({ maxMs: 1000 });
+  const r = createAudioResource(s, { inputType: StreamType.Raw, inlineVolume: true });
+  r.volume.setVolume(0.5);
+  const tone = Buffer.alloc(FRAME * 10);
+  for (let i = 0; i < tone.length / 4; i++) { const v = Math.round(Math.sin(i / 10) * 8000); tone.writeInt16LE(v, i * 4); tone.writeInt16LE(v, i * 4 + 2); }
+  s.feed(tone);
+  const packets = [];
+  for (let i = 0; i < 50 && packets.length < 5; i++) { await new Promise((ok) => setTimeout(ok, 10)); let p; while ((p = r.playStream.read())) packets.push(p); }
+  assert.ok(packets.length >= 5, `got ${packets.length} packets`);
+  assert.ok(packets.every((p) => Buffer.isBuffer(p) && p.length > 0 && p.length < 1500));
+  s.destroy();
+});

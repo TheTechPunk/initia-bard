@@ -6,6 +6,8 @@
 //   - It runs hidden with this computer's Initia key in its environment (never written to disk by it), restarts if
 //     it stops, and is stopped when Initia Bard quits. Its log is %LOCALAPPDATA%\InitiaBard\ears-data\ears.log.
 //   - It holds no Discord token: Lore's own Discord connection, inside Initia, does the talking to Discord.
+//   - Lore's music: when the ears print "@bard {"music":"start","device":"..."}", Initia Bard records that audio device
+//     (Audio.cs) into the ears' input, and they play it into the voice channel. "@bard {"music":"stop"}" ends it.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -73,14 +75,16 @@ public static class Ears {
     KillStale();
     stopping = false;
     Directory.CreateDirectory(DataDir);
-    var psi = new ProcessStartInfo(node, "ears.mjs") { WorkingDirectory = Dir, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+    var psi = new ProcessStartInfo(node, "ears.mjs") { WorkingDirectory = Dir, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true };
     psi.EnvironmentVariables["INITIA_URL"] = url;
     psi.EnvironmentVariables["INITIA_KEY"] = key;
     psi.EnvironmentVariables["EARS_DIR"] = DataDir;
     var p = new Process { StartInfo = psi, EnableRaisingEvents = true };
-    p.OutputDataReceived += delegate { }; // the ears write their own log
+    // The ears write their own log; lines starting "@bard " are requests to Initia Bard.
+    p.OutputDataReceived += (s, e) => { if (e.Data != null && e.Data.StartsWith("@bard ")) OnRequest(p, e.Data.Substring(6)); };
     p.ErrorDataReceived += (s, e) => { if (!string.IsNullOrEmpty(e.Data)) BardApp.Log("Lore's ears: " + e.Data); };
     p.Exited += delegate {
+      if (proc == p || proc == null) Audio.Stop();
       if (stopping || proc != p) return;
       // Crashing straight away again and again (a broken install): slow down instead of spinning.
       quickExits = (DateTime.Now - lastStart).TotalSeconds < 30 ? quickExits + 1 : 0;
@@ -90,10 +94,22 @@ public static class Ears {
     };
     p.Start(); p.BeginOutputReadLine(); p.BeginErrorReadLine();
     proc = p; lastStart = DateTime.Now; State = "running";
+    Audio.WriteState(null);
     BardApp.Log("Lore's ears started.");
   }
 
+  static void OnRequest(Process p, string json) {
+    try {
+      var m = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(json);
+      string music = Initia.S(m, "music");
+      if (music == "start") Audio.Start(Initia.S(m, "device"), p.StandardInput.BaseStream);
+      else if (music == "stop") Audio.Stop();
+      else if (music == "devices") Audio.WriteState(null);
+    } catch (Exception e) { BardApp.Log("Lore's ears: bad request (" + e.Message + ")."); }
+  }
+
   public static void Stop() {
+    Audio.Stop();
     stopping = true;
     var p = proc; proc = null;
     if (p != null) try { if (!p.HasExited) { p.Kill(); p.WaitForExit(3000); } } catch { }
