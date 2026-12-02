@@ -11,14 +11,17 @@
 //   5. Lore's music (music.mjs): when the Director turns it on, Initia Bard records the PC's virtual audio device
 //      (where Pocket Bard plays) into this program's input, and Lore plays it into the same voice channel. Discord
 //      never sends a bot its own audio, so the music can't reach the transcript; Lore's own id is dropped anyway.
+//   6. Lore's voice (speech.mjs): Initia sends { t: "say", id, path }; we fetch that WAV from Initia and Lore says it
+//      on the same player, over the music (which dips while he talks). { t: "hush" } stops him mid-sentence.
 import { joinVoiceChannel, EndBehaviorType, VoiceConnectionStatus } from "@discordjs/voice";
 import WebSocket from "ws";
 import { mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { oggOpus, packetSamples } from "./ogg.mjs";
 import { Music } from "./music.mjs";
+import { parseWav, toFrames } from "./speech.mjs";
 
-export const VERSION = "1.2.1";
+export const VERSION = "1.3.0";
 const BASE = (process.env.INITIA_URL || "https://app.initia-ds.com").replace(/\/+$/, "");
 const KEY = process.env.INITIA_KEY || "";
 const DIR = process.env.EARS_DIR || join(process.env.LOCALAPPDATA || process.cwd(), "InitiaBard", "ears-data");
@@ -71,7 +74,30 @@ function onInitia(m) {
   if (m.t === "allow") { S.allow = new Set((m.ids || []).map(String)); log(`Opted in: ${S.allow.size}`); return; }
   if (m.t === "pause") { S.paused = !!m.on; log(S.paused ? "Paused (off the record)" : "Listening again"); return; }
   if (m.t === "music") { music.set(m); return report(); }
+  if (m.t === "say") { say(m).catch((e) => { log("Couldn't speak:", e.message); toInitia({ t: "said", id: m.id || null, ok: false, error: String(e.message).slice(0, 200) }); }); return; }
+  if (m.t === "hush") { const had = music.hush(); log(had ? "Lore stopped talking (hush)" : "Hush: Lore wasn't talking"); return report(); }
 }
+
+/* ---------------- Lore's voice ---------------- */
+// Fixed lines (greetings, "heard you") come back again and again: keep the last few decoded in memory.
+const voiceCache = new Map();
+async function say(m) {
+  const path = String(m.path || "");
+  if (!/^\/bard\/ears\/say\?/.test(path)) throw new Error("bad path");
+  let frames = m.cache ? voiceCache.get(path) : null;
+  if (!frames) {
+    const r = await fetch(BASE + path, { headers: { Authorization: `Bearer ${KEY}`, "User-Agent": `InitiaLoreEars/${VERSION}` } });
+    if (!r.ok) throw new Error(`Initia answered ${r.status}`);
+    frames = toFrames(parseWav(Buffer.from(await r.arrayBuffer())), Math.max(0, Math.min(2, Number(m.gain) || 1)));
+    if (m.cache) { voiceCache.set(path, frames); while (voiceCache.size > 40) voiceCache.delete(voiceCache.keys().next().value); }
+  }
+  if (m.interrupt) music.hush();
+  const ok = music.say(frames, { id: m.id || null });
+  log(ok ? `Lore says ${m.id || "something"} (${(frames.length / 50).toFixed(1)} s)` : "Lore can't speak: not in a voice channel");
+  toInitia({ t: "said", id: m.id || null, ok, ms: frames.length * 20, ...(ok ? {} : { error: "Lore isn't in the voice channel" }) });
+  report();
+}
+music.onSpoken = (id) => toInitia({ t: "spoken", id: id || null });
 
 /* ---------------- the voice channel ---------------- */
 function join_(m) {
