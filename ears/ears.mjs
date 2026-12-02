@@ -14,7 +14,7 @@ import { mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync, append
 import { join } from "node:path";
 import { oggOpus, packetSamples } from "./ogg.mjs";
 
-export const VERSION = "1.0.0";
+export const VERSION = "1.0.1";
 const BASE = (process.env.INITIA_URL || "https://app.initia-ds.com").replace(/\/+$/, "");
 const KEY = process.env.INITIA_KEY || "";
 const DIR = process.env.EARS_DIR || join(process.env.LOCALAPPDATA || process.cwd(), "InitiaBard", "ears-data");
@@ -29,7 +29,7 @@ const log = (...a) => {
 };
 if (!KEY) { log("No Initia key (INITIA_KEY). Initia Bard starts the ears after pairing."); process.exit(2); }
 
-const S = { ws: null, adapter: null, conn: null, want: null, allow: new Set(), paused: false, clips: 0, failed: 0, state: "idle", backoff: 1000 };
+const S = { ws: null, adapter: null, server: null, conn: null, want: null, allow: new Set(), paused: false, clips: 0, failed: 0, state: "idle", backoff: 1000 };
 
 /* ---------------- the link to Initia ---------------- */
 function connect() {
@@ -49,8 +49,15 @@ setInterval(report, 15_000);
 function onInitia(m) {
   if (m.t === "join") return join_(m);
   if (m.t === "leave") return leave("Initia asked");
-  if (m.t === "vstate") return S.adapter?.onVoiceStateUpdate(m.d);
-  if (m.t === "vserver") return S.adapter?.onVoiceServerUpdate(m.d);
+  // The voice library only connects when the server packet arrives after the state packet. Initia can deliver them in
+  // either order, so a state packet that comes second replays the server packet it overtook.
+  if (m.t === "vstate") {
+    log(`Voice state: channel ${m.d?.channel_id || "none"}`);
+    S.adapter?.onVoiceStateUpdate(m.d);
+    if (m.d?.channel_id && S.server && S.conn?.state.status === VoiceConnectionStatus.Signalling) S.adapter?.onVoiceServerUpdate(S.server);
+    return;
+  }
+  if (m.t === "vserver") { log(`Voice server: ${m.d?.endpoint ? "endpoint received" : "no endpoint"}`); S.server = m.d; return S.adapter?.onVoiceServerUpdate(m.d); }
   if (m.t === "allow") { S.allow = new Set((m.ids || []).map(String)); log(`Opted in: ${S.allow.size}`); return; }
   if (m.t === "pause") { S.paused = !!m.on; log(S.paused ? "Paused (off the record)" : "Listening again"); return; }
 }
@@ -60,8 +67,8 @@ function join_(m) {
   S.allow = new Set((m.allow || []).map(String)); S.paused = !!m.paused;
   if (S.conn && S.want?.channelId === m.channelId && S.want?.session === m.session && S.state === "ready") { log("Already in the channel"); return report(); }
   if (S.conn) { try { S.conn.destroy(); } catch {} S.conn = null; }
-  S.want = { guildId: m.guildId, channelId: m.channelId, session: m.session };
-  log(`Joining channel ${m.channelId} for session ${m.session}`);
+  S.want = { guildId: m.guildId, channelId: m.channelId, session: m.session }; S.server = null;
+  log(`Joining channel ${m.channelId} for session ${m.session} (${S.allow.size} people may be recorded)`);
   const conn = joinVoiceChannel({
     guildId: m.guildId, channelId: m.channelId, selfDeaf: false, selfMute: true, daveEncryption: true,
     adapterCreator: (methods) => {
@@ -76,6 +83,8 @@ function join_(m) {
     if (b.status === VoiceConnectionStatus.Disconnected && S.want) setTimeout(() => { if (S.conn === conn && conn.state.status === VoiceConnectionStatus.Disconnected) { log("Rejoining"); try { conn.rejoin(); } catch (e) { log("Rejoin failed:", e.message); } } }, 2000);
   });
   conn.on("error", (e) => log("Voice error:", e.message));
+  // Never got past signalling (no voice pass from Discord): say so and ask again.
+  setTimeout(() => { if (S.conn === conn && conn.state.status === VoiceConnectionStatus.Signalling) { log("Still signalling after 20 s; asking Discord again"); try { conn.rejoin(); } catch (e) { log("Rejoin failed:", e.message); } } }, 20_000);
   conn.on("debug", (d) => { if (/dave|decrypt|transition/i.test(d)) log("Voice debug:", d); });
   conn.receiver.speaking.on("start", (userId) => { heard(userId); listen(conn, userId); });
 }
