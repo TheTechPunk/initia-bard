@@ -27,9 +27,9 @@ jobs:
         run: |
           cd ears
           npm ci --omit=dev --no-audit --no-fund
-          node --test ogg.test.mjs music.test.mjs
+          node --test ogg.test.mjs music.test.mjs speech.test.mjs
           cp "$(command -v node)" node.exe
-          rm -f ogg.test.mjs music.test.mjs
+          rm -f ogg.test.mjs music.test.mjs speech.test.mjs
           cd ..
           powershell -NoProfile -Command "Compress-Archive -Path ears\* -DestinationPath LoreEars.zip -Force"
       - name: Version info

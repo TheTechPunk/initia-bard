@@ -115,3 +115,10 @@ they record on. Turn it on, set the volume and pick the device on Initia's **Lor
 - It ducks under voices: while anyone talks, the music drops to about half and comes back after they stop.
 - Lore never hears his own music: Discord doesn't send a bot its own audio, and the ears drop Lore's id anyway.
 - Lore needs **Speak** in the voice channel.
+
+### Lore's voice
+
+Lore can speak in the voice channel: a greeting, a short "heard you" when the Director says "Hey Lore", and reading an
+approved recap. Initia makes the audio (ElevenLabs, with its robot filter) and the ears fetch it as a WAV from
+`/bard/ears/say` and play it on the same player as the music ([`ears/speech.mjs`](ears/speech.mjs)). The music dips to
+about a third while he talks. Lore's own voice never reaches the transcript, the same way his music doesn't.

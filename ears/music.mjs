@@ -11,21 +11,28 @@
 import { Readable } from "node:stream";
 import { readFileSync } from "node:fs";
 import { createAudioPlayer, createAudioResource, StreamType, NoSubscriberBehavior, AudioPlayerStatus } from "@discordjs/voice";
+import { FRAME, mixFrame } from "./speech.mjs";
 
-export const FRAME = 3840;            // 20 ms of 48 kHz stereo s16le
+export { FRAME };
 export const MAX_QUEUE_MS = 200;
 export const DUCK = 0.45;
+export const LORE_DUCK = 0.3;         // the music under Lore's own voice (always, whatever "Duck" says)
 const RAMP = 0.12;                    // per 50 ms step: about half a second from full to ducked
 
 // Slider (0-100) to gain: squared, so the slider feels even (50 = a quarter of the power, about -12 dB).
 export const gainFor = (v) => { const x = Math.max(0, Math.min(100, Number(v) || 0)) / 100; return x * x; };
 
-// A live PCM source: whole 20 ms frames only, and never more than MAX_QUEUE_MS waiting.
+// A live PCM source: whole 20 ms frames only, and never more than MAX_QUEUE_MS of music waiting.
+// Lore's speech (speech.mjs) queues here too and is mixed over the music: speech frames are never dropped, and while
+// there is speech it plays even when no music arrives. gain() is the music's level right now.
 export class LivePcm extends Readable {
-  constructor({ maxMs = MAX_QUEUE_MS } = {}) {
+  constructor({ maxMs = MAX_QUEUE_MS, gain = null, onSpoken = null } = {}) {
     super({ highWaterMark: FRAME * 2 });
     this.q = []; this.rest = Buffer.alloc(0); this.max = Math.max(1, Math.round(maxMs / 20)); this.wanted = false; this.dropped = 0;
+    this.speech = []; this.gain = gain; this.onSpoken = onSpoken;
   }
+  say(frames) { this.speech.push(...frames); if (this.wanted) this.pump(); }
+  hush() { const had = this.speech.length > 0; this.speech.length = 0; return had; }
   feed(chunk) {
     let buf = this.rest.length ? Buffer.concat([this.rest, chunk]) : chunk;
     let i = 0;
@@ -36,7 +43,14 @@ export class LivePcm extends Readable {
   }
   _read() { this.wanted = true; this.pump(); }
   pump() {
-    while (this.q.length) { if (!this.push(this.q.shift())) { this.wanted = false; return; } }
+    while (this.q.length || this.speech.length) {
+      const m = this.q.length ? this.q.shift() : null;
+      const sp = this.speech.length ? this.speech.shift() : null;
+      const g = this.gain ? this.gain() : 1;
+      const out = !sp && g === 1 ? m : mixFrame(m, sp, g);
+      if (sp && !this.speech.length) this.onSpoken?.();
+      if (!this.push(out)) { this.wanted = false; return; }
+    }
   }
 }
 
@@ -45,9 +59,10 @@ export class Music {
     Object.assign(this, { log, bard, stateFile, onChange, toInitia });
     this.cfg = { on: false, volume: 50, device: "", duck: true };
     this.deviceAt = 0; this.trayAt = 0; this.trayPending = null;
-    this.conn = null; this.player = null; this.src = null; this.resource = null; this.active = false;
+    this.conn = null; this.player = null; this.src = null; this.resource = null; this.active = false; this.capturing = false;
+    this.speakingId = null; this.saidAt = 0; this.onSpoken = null; this.pendingSay = null;
     this.talking = false; this.gain = 0; this.lastPlayer = "idle";
-    input?.on("data", (c) => { if (this.active && this.src) this.src.feed(c); });
+    input?.on("data", (c) => { if (this.capturing && this.src) this.src.feed(c); });
     input?.on("error", () => {});
     this.timer = setInterval(() => this.ramp(), 50); this.timer.unref?.();
   }
@@ -67,7 +82,7 @@ export class Music {
     if (m.duck != null) this.cfg.duck = !!m.duck;
     if (prev.on !== this.cfg.on) this.log(this.cfg.on ? `Music on (volume ${this.cfg.volume})` : "Music off");
     // A different device: record the new one.
-    if (this.active && prev.device !== this.cfg.device) { this.bard({ music: "start", device: this.cfg.device, at: this.deviceAt }); this.later(); }
+    if (this.capturing && prev.device !== this.cfg.device) { this.bard({ music: "start", device: this.cfg.device, at: this.deviceAt }); this.later(); }
     this.apply();
   }
 
@@ -82,42 +97,71 @@ export class Music {
     conn.subscribe(this.player);
     this.apply();
   }
-  detach() { this.conn = null; this.apply(); }
+  detach() { this.conn = null; if (this.src) this.src.hush(); this.apply(); }
 
+  // Two things share one player: the music (Initia Bard records it only while it's on) and Lore's voice. The player
+  // runs while either wants it and Lore is in the channel.
   apply() {
-    const want = this.cfg.on && !!this.conn;
-    if (want && !this.active) {
+    const pipe = !!this.conn && (this.cfg.on || !!this.pendingSay || !!this.src?.speech.length);
+    if (pipe && !this.active) {
       this.active = true;
-      this.src = new LivePcm();
-      this.resource = createAudioResource(this.src, { inputType: StreamType.Raw, inlineVolume: true });
-      this.gain = 0; this.resource.volume?.setVolume(0); // fade in
+      this.src = new LivePcm({ gain: () => this.gain, onSpoken: () => this.spoken() });
+      // The music's level is set in the mix (LivePcm), so Lore's voice keeps its own level.
+      this.resource = createAudioResource(this.src, { inputType: StreamType.Raw });
+      this.gain = 0; // fade in
       this.player.play(this.resource);
+    }
+    if (this.pendingSay) { if (this.src) this.src.say(this.pendingSay); this.pendingSay = null; }
+    const capture = pipe && this.cfg.on;
+    if (capture && !this.capturing) {
+      this.capturing = true;
       this.bard({ music: "start", device: this.cfg.device, at: this.deviceAt });
       this.log(`Music playing into the channel${this.cfg.device ? " from " + this.cfg.device : ""}`);
       this.later();
-    } else if (!want && this.active) {
-      this.active = false;
+    } else if (!capture && this.capturing) {
+      this.capturing = false;
       this.bard({ music: "stop" });
+      this.log("Music stopped");
+    }
+    if (!pipe && this.active) {
+      this.active = false;
       try { this.player?.stop(true); } catch {}
       try { this.src?.destroy(); } catch {}
       this.src = null; this.resource = null;
-      this.log("Music stopped");
     }
     this.onChange();
   }
   later() { setTimeout(() => this.onChange(), 1500).unref?.(); }
 
+  // Lore speaks: 20 ms frames from speech.mjs. False when he isn't in a channel.
+  say(frames, { id = null } = {}) {
+    if (!this.conn || !frames?.length) return false;
+    this.speakingId = id; this.saidAt = Date.now();
+    if (this.src) { this.src.say(frames); this.onChange(); return true; }
+    this.pendingSay = frames; this.apply();
+    return !!this.src;
+  }
+  hush() { const had = !!this.src?.hush(); if (had) this.spoken(); return had; }
+  speaking() { return !!this.src?.speech.length; }
+  // The last of his words went out: tell whoever waits, and stop the player if the music is off too.
+  spoken() {
+    const id = this.speakingId; this.speakingId = null;
+    setTimeout(() => { this.onSpoken?.(id); this.apply(); }, 300).unref?.();
+  }
+
   // Someone at the table is talking (or stopped).
   voice(talking) { this.talking = !!talking; }
-  target() { return gainFor(this.cfg.volume) * (this.cfg.duck && this.talking ? DUCK : 1); }
+  target() {
+    if (!this.cfg.on) return 0;
+    return gainFor(this.cfg.volume) * (this.cfg.duck && this.talking ? DUCK : 1) * (this.speaking() ? LORE_DUCK : 1);
+  }
   ramp() {
-    if (!this.resource?.volume) return;
+    if (!this.active) return;
     const t = this.target(), g = this.gain;
     if (Math.abs(t - g) < 1e-4) return;
     // Steps in proportion to the level, so quiet music ramps as smoothly as loud.
     const step = Math.max(RAMP * Math.max(t, g), 0.002);
     this.gain = g < t ? Math.min(t, g + step) : Math.max(t, g - step);
-    this.resource.volume.setVolume(this.gain);
   }
 
   // A device picked in Initia Bard's tray (audio.json chosenAt moved on): adopt it and tell Initia, until it's heard.
@@ -143,8 +187,9 @@ export class Music {
     const a = this.readAudio();
     return {
       ...this.cfg,
-      playing: this.active && this.lastPlayer === AudioPlayerStatus.Playing,
-      player: this.active ? this.lastPlayer : "off",
+      playing: this.capturing && this.lastPlayer === AudioPlayerStatus.Playing,
+      player: this.capturing ? this.lastPlayer : "off",
+      speaking: this.speaking(),
       deviceAt: this.deviceAt, chosen: a.chosen ?? null, using: a.using || null, devices: Array.isArray(a.devices) ? a.devices.slice(0, 40).map((d) => String(d).slice(0, 60)) : [],
       error: a.error || null, dropped: this.src?.dropped || 0,
     };
