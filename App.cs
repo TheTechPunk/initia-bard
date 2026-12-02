@@ -70,7 +70,9 @@ class BardApp : ApplicationContext {
     menu.Items.Add(updateItem);
     menu.Items.Add("Open log", null, delegate { try { Process.Start("notepad.exe", "\"" + Setup.LogFile + "\""); } catch { } });
     menu.Items.Add(new ToolStripSeparator());
-    menu.Items.Add("Quit", null, delegate { tray.Visible = false; timer.Stop(); ExitThread(); });
+    menu.Items.Add("Open Lore's ears log (table recording)", null, delegate { try { Process.Start("notepad.exe", "\"" + Ears.LogFile + "\""); } catch { } });
+    menu.Items.Add(new ToolStripSeparator());
+    menu.Items.Add("Quit", null, delegate { tray.Visible = false; timer.Stop(); Ears.Stop(); ExitThread(); });
     tray.ContextMenuStrip = menu;
     tray.DoubleClick += delegate { OpenSetup(); };
     SetIcon("grey", "Initia Bard: starting");
@@ -80,7 +82,7 @@ class BardApp : ApplicationContext {
     timer.Tick += async delegate { await Tick(); };
     // Updates: a minute after start, then every 6 hours.
     updateTimer.Interval = 60 * 1000;
-    updateTimer.Tick += async delegate { updateTimer.Interval = 6 * 3600 * 1000; await CheckUpdate(false); };
+    updateTimer.Tick += async delegate { updateTimer.Interval = 6 * 3600 * 1000; await CheckUpdate(false); if (initia != null) await Ears.Ensure(settings.url, Setup.Unprotect(settings.deviceKey)); };
     if (justUpdated) { Log("Updated to " + Initia.Version + "."); tray.ShowBalloonTip(4000, "Initia Bard", "Updated to " + Initia.Version + ".", ToolTipIcon.Info); }
     if (forceSetup || !Ready()) OpenSetup(); else Begin();
   }
@@ -94,6 +96,8 @@ class BardApp : ApplicationContext {
     catch (Exception e) { Problem("Bridge: " + e.Message); Reports.Add("bridge-start-failed", e); return; }
     timer.Start();
     updateTimer.Start();
+    // Lore at the table: the voice recorder runs whenever Initia Bard does (Ears.cs). It idles until a game starts.
+    var _ears = Ears.Ensure(settings.url, Setup.Unprotect(settings.deviceKey));
   }
 
   void OpenSetup() {
@@ -234,7 +238,7 @@ class BardApp : ApplicationContext {
         return;
       }
       Log("Restarting as " + u.version + ".");
-      tray.Visible = false; ExitThread();
+      tray.Visible = false; Ears.Stop(); ExitThread();
     } catch (Exception e) {
       Log("Update check failed: " + e.Message);
       var ie = e as InitiaException;

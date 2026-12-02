@@ -1,0 +1,110 @@
+// Lore's ears: the recorder for "Lore at the table" (Initia's src/voice.js). A small Node program (ears/ in this
+// repository) that joins the Discord voice channel when the Director starts listening and sends each burst of
+// speech to Initia. Initia Bard keeps it installed and running:
+//   - LoreEars.zip (node.exe + the program) comes from this repository's release, checked against version.json's
+//     earsSize and earsSha256, and is unpacked to %LOCALAPPDATA%\InitiaBard\ears.
+//   - It runs hidden with this computer's Initia key in its environment (never written to disk by it), restarts if
+//     it stops, and is stopped when Initia Bard quits. Its log is %LOCALAPPDATA%\InitiaBard\ears-data\ears.log.
+//   - It holds no Discord token: Lore's own Discord connection, inside Initia, does the talking to Discord.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Net;
+using System.Text;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+
+public static class Ears {
+  public static readonly string Dir = Path.Combine(Setup.Home, "ears");
+  public static readonly string DataDir = Path.Combine(Setup.Home, "ears-data");
+  public static string LogFile { get { return Path.Combine(DataDir, "ears.log"); } }
+  static string Marker { get { return Path.Combine(Dir, "installed.txt"); } }
+  static Process proc; static bool stopping; static string url, key; static DateTime lastStart = DateTime.MinValue; static int quickExits;
+  public static string State = "not started";
+
+  // Install or update from the release, then (re)start. Safe to call again: does nothing when current and running.
+  public static async Task Ensure(string initiaUrl, string deviceKey) {
+    url = initiaUrl; key = deviceKey;
+    try {
+      bool changed = await Task.Run(() => InstallIfNeeded());
+      if (changed) Stop();
+    } catch (Exception e) {
+      BardApp.Log("Lore's ears: couldn't install or update (" + e.Message + ").");
+      if (!File.Exists(Path.Combine(Dir, "node.exe"))) { State = "not installed: " + e.Message; return; }
+    }
+    if (proc == null || proc.HasExited) Start();
+  }
+
+  static bool InstallIfNeeded() {
+    Dictionary<string, object> info;
+    var req = (HttpWebRequest)WebRequest.Create(Updater.Release + "version.json");
+    req.UserAgent = "InitiaBard/" + Initia.Version; req.Timeout = 30000;
+    using (var res = (HttpWebResponse)req.GetResponse()) using (var r = new StreamReader(res.GetResponseStream(), Encoding.UTF8))
+      info = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(r.ReadToEnd());
+    string sha = (Initia.S(info, "earsSha256") ?? "").ToLowerInvariant();
+    long size; long.TryParse(Initia.S(info, "earsSize"), out size);
+    if (sha.Length != 64 || size <= 0) throw new Exception("this release has no recorder yet");
+    if (File.Exists(Marker) && File.ReadAllText(Marker).Trim() == sha && File.Exists(Path.Combine(Dir, "node.exe"))) return false;
+    Directory.CreateDirectory(Updater.Dir);
+    string zip = Path.Combine(Updater.Dir, "LoreEars.zip");
+    var dl = (HttpWebRequest)WebRequest.Create(Updater.Release + "LoreEars.zip");
+    dl.UserAgent = "InitiaBard/" + Initia.Version; dl.Timeout = 60000; dl.ReadWriteTimeout = 300000;
+    using (var res = (HttpWebResponse)dl.GetResponse()) using (var s = res.GetResponseStream()) using (var f = File.Create(zip)) s.CopyTo(f);
+    string bad = Updater.Check(zip, size, sha);
+    if (bad != null) { try { File.Delete(zip); } catch { } throw new Exception("the download failed its check (" + bad + ")"); }
+    string fresh = Dir + ".new";
+    if (Directory.Exists(fresh)) Directory.Delete(fresh, true);
+    ZipFile.ExtractToDirectory(zip, fresh);
+    File.WriteAllText(Path.Combine(fresh, "installed.txt"), sha);
+    try { File.Delete(zip); } catch { }
+    Stop();
+    KillStale();
+    if (Directory.Exists(Dir)) Directory.Delete(Dir, true);
+    Directory.Move(fresh, Dir);
+    BardApp.Log("Lore's ears: installed " + (Initia.S(info, "earsVersion") ?? "") + ".");
+    return true;
+  }
+
+  static void Start() {
+    string node = Path.Combine(Dir, "node.exe");
+    if (!File.Exists(node) || string.IsNullOrEmpty(key)) return;
+    KillStale();
+    stopping = false;
+    Directory.CreateDirectory(DataDir);
+    var psi = new ProcessStartInfo(node, "ears.mjs") { WorkingDirectory = Dir, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+    psi.EnvironmentVariables["INITIA_URL"] = url;
+    psi.EnvironmentVariables["INITIA_KEY"] = key;
+    psi.EnvironmentVariables["EARS_DIR"] = DataDir;
+    var p = new Process { StartInfo = psi, EnableRaisingEvents = true };
+    p.OutputDataReceived += delegate { }; // the ears write their own log
+    p.ErrorDataReceived += (s, e) => { if (!string.IsNullOrEmpty(e.Data)) BardApp.Log("Lore's ears: " + e.Data); };
+    p.Exited += delegate {
+      if (stopping || proc != p) return;
+      // Crashing straight away again and again (a broken install): slow down instead of spinning.
+      quickExits = (DateTime.Now - lastStart).TotalSeconds < 30 ? quickExits + 1 : 0;
+      State = "stopped (exit " + p.ExitCode + "), restarting";
+      BardApp.Log("Lore's ears stopped (exit " + p.ExitCode + "); restarting.");
+      Task.Delay(quickExits > 3 ? 120000 : 5000).ContinueWith(_ => { if (!stopping && proc == p) Start(); });
+    };
+    p.Start(); p.BeginOutputReadLine(); p.BeginErrorReadLine();
+    proc = p; lastStart = DateTime.Now; State = "running";
+    BardApp.Log("Lore's ears started.");
+  }
+
+  public static void Stop() {
+    stopping = true;
+    var p = proc; proc = null;
+    if (p != null) try { if (!p.HasExited) { p.Kill(); p.WaitForExit(3000); } } catch { }
+    State = "stopped";
+  }
+
+  // An ears process left over from a crashed Initia Bard would hold an old key: end it.
+  static void KillStale() {
+    string node = Path.Combine(Dir, "node.exe");
+    foreach (var p in Process.GetProcessesByName("node")) {
+      try { if (string.Equals(p.MainModule.FileName, node, StringComparison.OrdinalIgnoreCase) && (proc == null || p.Id != proc.Id)) { p.Kill(); p.WaitForExit(3000); } } catch { }
+    }
+  }
+}
