@@ -91,3 +91,17 @@ application to cut every computer off at once.
 | `Setup.cs` | Bridge on/off, the DLL copy, settings (key encrypted with DPAPI), Start with Windows |
 | `Updater.cs` | Auto-update: check, download, verify, swap the exe, restart |
 | `Reports.cs` | Error reports to Initia for Lore (queued on disk while offline; no keys, tokens or file contents) |
+
+## Lore at the table (recording the voice channel)
+
+Initia Bard also runs **Lore's ears**, the recorder behind Initia's "Lore at the table". It downloads
+`LoreEars.zip` from this repository's release (checked against `version.json`), unpacks it to
+`%LOCALAPPDATA%\InitiaBard\ears` and keeps it running hidden. It idles until the Director presses **Start listening**
+(Initia's Lore page › Listening, or `/lore listen` in Discord), then joins the voice channel the Director is in and
+sends each burst of speech to Initia as a short clip. Only people who opted in (`/lore consent`) are recorded.
+
+- It holds no Discord token. Lore's own Discord connection, inside Initia, asks Discord to join and passes the
+  short-lived voice pass along.
+- Clips that can't be uploaded wait in `%LOCALAPPDATA%\InitiaBard\ears-data\spool` and are retried every 30 seconds.
+- Its log: tray menu › **Open Lore's ears log**.
+- Source: [`ears/`](ears) (Node, `@discordjs/voice` with Discord's end-to-end voice encryption).

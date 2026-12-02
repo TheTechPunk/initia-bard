@@ -1,0 +1,150 @@
+// Lore's ears: records the Discord voice channel for Initia ("Lore at the table", Initia's src/voice.js).
+//
+// Initia Bard starts this with node.exe and the computer's Initia key. It never sees Lore's bot token:
+//   1. It keeps a WebSocket open to Initia (/bard/ears/ws), which reaches Lore's own Discord connection.
+//   2. When the Director starts listening, Lore's connection sends "join". The voice library asks to join through
+//      that WebSocket (Lore's Gateway session sends it to Discord) and gets Discord's short-lived voice pass back.
+//   3. Discord sends each speaker's audio separately, end-to-end encrypted (DAVE); the library decrypts it because
+//      Lore is a member of the call. Only people Initia lists as opted in are kept; everyone else is dropped here.
+//   4. Each burst of speech becomes a short .ogg clip, uploaded to /bard/ears/clip. Initia stores it in private
+//      storage and transcribes it. A clip that can't be uploaded waits in a spool folder and is retried.
+import { joinVoiceChannel, EndBehaviorType, VoiceConnectionStatus } from "@discordjs/voice";
+import WebSocket from "ws";
+import { mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync, appendFileSync } from "node:fs";
+import { join } from "node:path";
+import { oggOpus, packetSamples } from "./ogg.mjs";
+
+export const VERSION = "1.0.0";
+const BASE = (process.env.INITIA_URL || "https://app.initia-ds.com").replace(/\/+$/, "");
+const KEY = process.env.INITIA_KEY || "";
+const DIR = process.env.EARS_DIR || join(process.env.LOCALAPPDATA || process.cwd(), "InitiaBard", "ears-data");
+const SPOOL = join(DIR, "spool");
+const MAX_CLIP_MS = 30_000, SILENCE_MS = 1000, MIN_PACKETS = 10;
+mkdirSync(SPOOL, { recursive: true });
+
+const log = (...a) => {
+  const line = `${new Date().toISOString()} ${a.join(" ")}`;
+  console.log(line);
+  try { appendFileSync(join(DIR, "ears.log"), line + "\n"); } catch {}
+};
+if (!KEY) { log("No Initia key (INITIA_KEY). Initia Bard starts the ears after pairing."); process.exit(2); }
+
+const S = { ws: null, adapter: null, conn: null, want: null, allow: new Set(), paused: false, clips: 0, failed: 0, state: "idle", backoff: 1000 };
+
+/* ---------------- the link to Initia ---------------- */
+function connect() {
+  const url = BASE.replace(/^http/, "ws") + "/bard/ears/ws";
+  const ws = new WebSocket(url, { headers: { Authorization: `Bearer ${KEY}`, "User-Agent": `InitiaLoreEars/${VERSION}` } });
+  S.ws = ws;
+  ws.on("open", () => { log("Connected to Initia"); S.backoff = 1000; report(); });
+  ws.on("message", (data) => { let m; try { m = JSON.parse(String(data)); } catch { return; } onInitia(m); });
+  ws.on("close", (code) => { if (S.ws !== ws) return; S.ws = null; log(`Initia link closed (${code}); retrying`); setTimeout(connect, S.backoff); S.backoff = Math.min(S.backoff * 2, 30_000); });
+  ws.on("error", (e) => log("Initia link error:", e.message));
+  ws.on("unexpected-response", (_req, res) => { log(`Initia refused the link (${res.statusCode})${res.statusCode === 401 ? ": pair Initia Bard again" : ""}`); });
+}
+const toInitia = (obj) => { try { if (S.ws?.readyState === WebSocket.OPEN) { S.ws.send(JSON.stringify(obj)); return true; } } catch {} return false; };
+function report() { toInitia({ t: "state", state: S.state, clips: S.clips, failed: S.failed, spooled: spooled().length, version: VERSION }); }
+setInterval(report, 15_000);
+
+function onInitia(m) {
+  if (m.t === "join") return join_(m);
+  if (m.t === "leave") return leave("Initia asked");
+  if (m.t === "vstate") return S.adapter?.onVoiceStateUpdate(m.d);
+  if (m.t === "vserver") return S.adapter?.onVoiceServerUpdate(m.d);
+  if (m.t === "allow") { S.allow = new Set((m.ids || []).map(String)); log(`Opted in: ${S.allow.size}`); return; }
+  if (m.t === "pause") { S.paused = !!m.on; log(S.paused ? "Paused (off the record)" : "Listening again"); return; }
+}
+
+/* ---------------- the voice channel ---------------- */
+function join_(m) {
+  S.allow = new Set((m.allow || []).map(String)); S.paused = !!m.paused;
+  if (S.conn && S.want?.channelId === m.channelId && S.want?.session === m.session && S.state === "ready") { log("Already in the channel"); return report(); }
+  if (S.conn) { try { S.conn.destroy(); } catch {} S.conn = null; }
+  S.want = { guildId: m.guildId, channelId: m.channelId, session: m.session };
+  log(`Joining channel ${m.channelId} for session ${m.session}`);
+  const conn = joinVoiceChannel({
+    guildId: m.guildId, channelId: m.channelId, selfDeaf: false, selfMute: true, daveEncryption: true,
+    adapterCreator: (methods) => {
+      S.adapter = methods;
+      return { sendPayload: (payload) => toInitia({ t: "gw", d: payload }), destroy: () => { if (S.adapter === methods) S.adapter = null; } };
+    },
+  });
+  S.conn = conn;
+  conn.on("stateChange", (a, b) => {
+    if (S.conn !== conn) return;
+    S.state = b.status; log(`Voice: ${a.status} -> ${b.status}`); report();
+    if (b.status === VoiceConnectionStatus.Disconnected && S.want) setTimeout(() => { if (S.conn === conn && conn.state.status === VoiceConnectionStatus.Disconnected) { log("Rejoining"); try { conn.rejoin(); } catch (e) { log("Rejoin failed:", e.message); } } }, 2000);
+  });
+  conn.on("error", (e) => log("Voice error:", e.message));
+  conn.on("debug", (d) => { if (/dave|decrypt|transition/i.test(d)) log("Voice debug:", d); });
+  conn.receiver.speaking.on("start", (userId) => { heard(userId); listen(conn, userId); });
+}
+
+function leave(why) {
+  log(`Leaving the channel (${why})`);
+  S.want = null;
+  if (S.conn) { try { S.conn.destroy(); } catch {} S.conn = null; }
+  S.state = "idle"; report();
+}
+
+// Who spoke when (not what): Initia uses it for "I can't hear <player>" after 15 quiet minutes. Everyone in the
+// channel counts, recorded or not; at most one note per person every 20 seconds.
+const lastHeard = new Map();
+function heard(userId) {
+  const now = Date.now();
+  if (now - (lastHeard.get(userId) || 0) < 20_000) return;
+  lastHeard.set(userId, now); toInitia({ t: "spoke", u: String(userId) });
+}
+
+// One burst of speech from one person -> one clip. Long speeches are cut every 30 seconds.
+function listen(conn, userId) {
+  if (S.paused || !S.want || !S.allow.has(String(userId))) return;
+  if (conn.receiver.subscriptions.has(userId)) return;
+  const session = S.want.session;
+  const stream = conn.receiver.subscribe(userId, { end: { behavior: EndBehaviorType.AfterSilence, duration: SILENCE_MS } });
+  const packets = []; let start = 0, samples = 0, cut = false;
+  const finish = () => {
+    if (cut) return; cut = true;
+    try { stream.destroy(); } catch {}
+    if (packets.length >= MIN_PACKETS && !S.paused) upload({ session, user: String(userId), t: start, d: Math.round(samples / 48), bytes: oggOpus(packets) });
+    // Still talking after a 30-second cut: keep going in a new clip.
+    if (samples / 48 >= MAX_CLIP_MS && conn.receiver.speaking.users.has(userId)) setTimeout(() => listen(conn, userId), 0);
+  };
+  stream.on("data", (p) => {
+    if (!start) start = Date.now();
+    packets.push(p); samples += packetSamples(p) || 960;
+    if (samples / 48 >= MAX_CLIP_MS) finish();
+  });
+  stream.on("end", finish); stream.on("close", finish);
+  stream.on("error", (e) => { log("Receive error:", e.message); finish(); });
+}
+
+/* ---------------- clips to Initia ---------------- */
+const clipUrl = (c) => `${BASE}/bard/ears/clip?${new URLSearchParams({ s: c.session, u: c.user, t: String(c.t), d: String(c.d) })}`;
+async function post(c) {
+  const r = await fetch(clipUrl(c), { method: "POST", headers: { Authorization: `Bearer ${KEY}`, "Content-Type": "audio/ogg", "User-Agent": `InitiaLoreEars/${VERSION}` }, body: c.bytes });
+  if (r.status === 400 || r.status === 404 || r.status === 413) { log(`Initia refused a clip (${r.status}); dropping it`); return true; }
+  if (!r.ok) throw new Error(`Initia answered ${r.status}`);
+  return true;
+}
+async function upload(c) {
+  for (let i = 0; i < 3; i++) {
+    try { await post(c); S.clips++; return; } catch (e) { if (i === 2) log("Upload failed, spooling:", e.message); else await new Promise((r) => setTimeout(r, 1000 * (i + 1))); }
+  }
+  S.failed++;
+  try { writeFileSync(join(SPOOL, `${c.session}_${c.user}_${c.t}_${c.d}.ogg`), c.bytes); } catch (e) { log("Couldn't spool a clip:", e.message); }
+}
+const spooled = () => { try { return readdirSync(SPOOL).filter((f) => f.endsWith(".ogg")); } catch { return []; } };
+async function drainSpool() {
+  for (const f of spooled()) {
+    const [session, user, t, d] = f.replace(/\.ogg$/, "").split("_");
+    try { await post({ session, user, t: Number(t), d: Number(d), bytes: readFileSync(join(SPOOL, f)) }); unlinkSync(join(SPOOL, f)); S.clips++; }
+    catch { return; } // still offline: try again later
+  }
+}
+setInterval(() => drainSpool().catch(() => {}), 30_000);
+
+process.on("SIGTERM", () => { leave("shutting down"); setTimeout(() => process.exit(0), 500); });
+process.on("uncaughtException", (e) => log("Unexpected error:", e?.stack || e));
+log(`Lore's ears ${VERSION} starting; Initia at ${BASE}`);
+connect();

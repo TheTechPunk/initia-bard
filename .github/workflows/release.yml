@@ -18,18 +18,36 @@ jobs:
       - name: Build
         shell: cmd
         run: build.cmd
+      # Lore's ears (ears/, Ears.cs): the table recorder, shipped as LoreEars.zip with its own node.exe.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build Lore's ears
+        shell: bash
+        run: |
+          cd ears
+          npm ci --omit=dev --no-audit --no-fund
+          node --test ogg.test.mjs
+          cp "$(command -v node)" node.exe
+          rm -f ogg.test.mjs
+          cd ..
+          powershell -NoProfile -Command "Compress-Archive -Path ears\* -DestinationPath LoreEars.zip -Force"
       - name: Version info
         shell: bash
         run: |
           sha=$(sha256sum InitiaBard.exe | cut -d' ' -f1)
           size=$(stat -c %s InitiaBard.exe)
-          printf '{"version":"2.1.%s","build":%s,"size":%s,"sha256":"%s","commit":"%s"}\n' "$BARD_BUILD" "$BARD_BUILD" "$size" "$sha" "${GITHUB_SHA::7}" > version.json
+          esha=$(sha256sum LoreEars.zip | cut -d' ' -f1)
+          esize=$(stat -c %s LoreEars.zip)
+          ever=$(node -p "require('./ears/package.json').version")
+          printf '{"version":"2.1.%s","build":%s,"size":%s,"sha256":"%s","commit":"%s","earsVersion":"%s","earsSize":%s,"earsSha256":"%s"}\n' "$BARD_BUILD" "$BARD_BUILD" "$size" "$sha" "${GITHUB_SHA::7}" "$ever" "$esize" "$esha" > version.json
           cat version.json
       - uses: actions/upload-artifact@v4
         with:
           name: InitiaBard
           path: |
             InitiaBard.exe
+            LoreEars.zip
             version.json
       - name: Publish release
         if: github.ref == 'refs/heads/main'
@@ -38,5 +56,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete initia-bard-latest --yes --cleanup-tag || true
-          gh release create initia-bard-latest InitiaBard.exe version.json \
+          gh release create initia-bard-latest InitiaBard.exe LoreEars.zip version.json \
             --title "Initia Bard 2.1.$BARD_BUILD" --notes "Built from ${GITHUB_SHA::7}. Download InitiaBard.exe and run it. Installed copies update themselves within 6 hours." --latest
