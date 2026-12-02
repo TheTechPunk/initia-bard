@@ -53,6 +53,14 @@ over it for the reason), and grey when it isn't set up. Right-click it for:
 - Open log
 - Quit
 
+## Portraits from Lore
+
+When the Director presses **Save** on a portrait draft in Initia's Lore chat, Initia Bard picks it up on its next check
+(within a couple of seconds) and copies it into the Portraits folder as `<Folder>\<Name>.png`. Filen syncs it from there.
+It never overwrites a file: if `Josiah.png` exists, the new one is `Josiah-2.png`. The folder defaults to
+`D:\Draw Steel\Portraits`; to change it, edit `"portraitsDir"` in `%LOCALAPPDATA%\InitiaBard\settings.json` and restart the app.
+This works even while Pocket Bard is closed or cues are paused.
+
 ## Error reports
 
 When something fails (a Pocket Bard switch, an update, a library scan, a crash, or Initia unreachable for a while),

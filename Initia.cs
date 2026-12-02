@@ -54,13 +54,18 @@ public class Initia {
   public Task<Dictionary<string, object>> Poll(Dictionary<string, object> body) { body["version"] = Version; return SendAsync("POST", "/bard/poll", body); }
   public Task<Dictionary<string, object>> Done(Dictionary<string, object> body) { body["version"] = Version; return SendAsync("POST", "/bard/done", body); }
   public Task<Dictionary<string, object>> Errors(List<Dictionary<string, object>> reports) { return SendAsync("POST", "/bard/errors", D("version", Version, "reports", reports)); }
+  public Task<Dictionary<string, object>> PortraitDone(Dictionary<string, object> body) { body["version"] = Version; return SendAsync("POST", "/bard/portrait/done", body); }
   public Task<Dictionary<string, object>> Catalog(Dictionary<string, object> body) { return SendAsync("POST", "/bard/catalog", body); }
 
   public Task<Dictionary<string, object>> UpdateInfo() { return SendAsync("GET", "/bard/update", null); }
   // Streams the new InitiaBard.exe to a file (no JSON on success).
-  public Task DownloadUpdate(string file) {
+  public Task DownloadUpdate(string file) { return Download("/bard/update/exe", file, "a program file"); }
+  // A portrait the Director chose in Lore (Initia's src/portraits.js).
+  public Task DownloadPortrait(string path, string file) { return Download(path, file, "an image"); }
+
+  Task Download(string path, string file, string what) {
     return Task.Run(() => {
-      var req = (HttpWebRequest)WebRequest.Create(baseUrl + "/bard/update/exe");
+      var req = (HttpWebRequest)WebRequest.Create(baseUrl + path);
       req.Timeout = 60000; req.ReadWriteTimeout = 120000; req.AllowAutoRedirect = false;
       req.UserAgent = "InitiaBard/" + Version; req.Headers["Authorization"] = "Bearer " + key;
       HttpWebResponse res;
@@ -73,7 +78,7 @@ public class Initia {
         throw new InitiaException((int)res.StatusCode, obj != null && obj.ContainsKey("error") ? Convert.ToString(obj["error"]) : "Initia answered " + (int)res.StatusCode);
       }
       using (res) {
-        if ((res.ContentType ?? "").IndexOf("octet-stream", StringComparison.OrdinalIgnoreCase) < 0) throw new InitiaException((int)res.StatusCode, "Initia didn't send a program file");
+        if ((res.ContentType ?? "").IndexOf("octet-stream", StringComparison.OrdinalIgnoreCase) < 0) throw new InitiaException((int)res.StatusCode, "Initia didn't send " + what);
         using (var s = res.GetResponseStream()) using (var f = File.Create(file)) s.CopyTo(f);
       }
     });

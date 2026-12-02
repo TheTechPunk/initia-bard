@@ -21,6 +21,7 @@ public class BardSettings {
   public string deviceId;
   public string jabDir;
   public int pollSeconds = 2;
+  public string portraitsDir = @"D:\Draw Steel\Portraits"; // Lore's portrait drafts are saved here (the Filen-synced folder)
 }
 
 public static class Setup {

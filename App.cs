@@ -123,6 +123,8 @@ class BardApp : ApplicationContext {
       else if (r.ContainsKey("needCatalog") && Equals(r["needCatalog"], true) && !catalogAsked) { catalogAsked = true; OfferSavedCatalog(); }
       var cue = r.ContainsKey("cue") ? r["cue"] as Dictionary<string, object> : null;
       if (cue != null) await RunCue(cue);
+      var pic = r.ContainsKey("portrait") ? r["portrait"] as Dictionary<string, object> : null;
+      if (pic != null) await SavePortrait(pic);
       string what = now == null || !now.running ? "Pocket Bard closed" : (now.scene ?? "nothing playing") + (now.state != null ? " · " + now.state : "");
       SetIcon(hwnd == 0 ? "amber" : "green", "Initia Bard: connected · " + what);
       if (justUpdated) { justUpdated = false; Updater.Cleanup(); }
@@ -151,6 +153,39 @@ class BardApp : ApplicationContext {
       tray.ShowBalloonTip(4000, "Initia Bard", "Couldn't play " + (scene ?? state) + ": " + e.Message, ToolTipIcon.Warning);
     }
     await initia.Done(done);
+  }
+
+  // A portrait the Director picked in Lore: copy it into the Portraits folder (Filen syncs it from there, and the
+  // Codex mod imports it). Never overwrites: an existing Name.png makes this one Name-2.png, and so on.
+  async Task SavePortrait(Dictionary<string, object> job) {
+    string id = Initia.S(job, "id"), folder = Initia.S(job, "folder") ?? "", file = Initia.S(job, "file") ?? "", url = Initia.S(job, "url");
+    var done = Initia.D("id", job["id"]);
+    string tmp = null;
+    try {
+      string root = settings.portraitsDir;
+      if (string.IsNullOrEmpty(root) || !Directory.Exists(root))
+        throw new Exception("Portraits folder not found: " + root + ". Set \"portraitsDir\" in " + Path.Combine(Setup.Home, "settings.json") + ".");
+      // Initia sends known folder names and clean file names; check anyway so nothing lands outside the folder.
+      if (folder == "" || folder.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || folder.Contains("..")) throw new Exception("Bad folder name: " + folder);
+      if (file == "" || Path.GetFileName(file) != file || !(file.EndsWith(".png", StringComparison.OrdinalIgnoreCase) || file.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase))) throw new Exception("Bad file name: " + file);
+      if (url == null || !url.StartsWith("/bard/portrait/")) throw new Exception("Bad portrait link");
+      string dir = Path.Combine(root, folder);
+      Directory.CreateDirectory(dir);
+      string stem = Path.GetFileNameWithoutExtension(file), ext = Path.GetExtension(file), dest = Path.Combine(dir, file);
+      for (int n = 2; File.Exists(dest); n++) { if (n > 99) throw new Exception("Too many copies of " + file); dest = Path.Combine(dir, stem + "-" + n + ext); }
+      tmp = dest + ".part";
+      await initia.DownloadPortrait(url, tmp);
+      File.Move(tmp, dest); tmp = null;
+      Log("Portrait " + id + " saved to " + dest);
+      done["ok"] = true; done["path"] = folder + "\\" + Path.GetFileName(dest);
+      tray.ShowBalloonTip(4000, "Initia Bard", "Saved portrait: " + folder + "\\" + Path.GetFileName(dest), ToolTipIcon.Info);
+    } catch (Exception e) {
+      Log("Portrait " + id + " failed: " + e.Message);
+      if (tmp != null) try { File.Delete(tmp); } catch { }
+      done["ok"] = false; done["error"] = e.Message;
+      tray.ShowBalloonTip(5000, "Initia Bard", "Couldn't save the portrait: " + e.Message, ToolTipIcon.Warning);
+    }
+    try { await initia.PortraitDone(done); } catch (Exception e) { Log("Portrait report failed: " + e.Message); }
   }
 
   // Auto-update (Updater.cs). Downloads off the UI thread; swaps only between cues.
