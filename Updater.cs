@@ -50,9 +50,10 @@ public static class Updater {
 
   // Looks for a newer build and downloads and verifies it. Returns null when this one is current.
   public static async Task<Found> Fetch(Initia initia) {
-    Dictionary<string, object> info; bool viaInitia = false;
+    Dictionary<string, object> info = null; bool viaInitia = false;
     try { info = await GitHubInfo(); }
-    catch (Exception e) { BardApp.Log("GitHub unreachable for updates (" + e.Message + "); asking Initia."); info = await initia.UpdateInfo(); viaInitia = true; }
+    catch (Exception e) { BardApp.Log("GitHub unreachable for updates (" + e.Message + "); asking Initia."); viaInitia = true; }
+    if (viaInitia) info = await initia.UpdateInfo(); // C# 5: no await inside catch
     int build; int.TryParse(Initia.S(info, "build"), out build);
     string version = Initia.S(info, "version"), sha = (Initia.S(info, "sha256") ?? "").ToLowerInvariant();
     long size; long.TryParse(Initia.S(info, "size"), out size);
