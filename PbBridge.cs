@@ -1,0 +1,127 @@
+// Read and click Pocket Bard's controls through the Java Access Bridge, nothing else.
+// Pocket Bard (Compose Multiplatform on the JVM) exposes its buttons, tiles and radios to the bridge by name.
+// This class only ever calls the bridge's own "click" action on a named control: it sends no keys, no mouse
+// input and never touches the foreground window, so it can't act on any other app.
+// Struct offsets follow the bridge's AccessibleContextInfo / AccessibleActions layouts (verified on the Director's PC,
+// Pocket Bard 3.2.4).
+using System;
+using System.Text;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+
+public class PbNode {
+  public int Index; public int Depth; public string Role; public string Name; public int Children;
+  public string Actions; public string Value; public string States;
+  public string Key { get { return Role + "|" + Name; } }
+  public bool Has(string action) { return ("," + Actions + ",").Contains("," + action + ","); }
+  public override string ToString() { return string.Format("{0}{1} | {2} | '{3}' | children={4} | actions=[{5}]{6}", new string(' ', Depth * 2), Depth, Role, Name, Children, Actions, Value == null ? "" : " value=" + Value); }
+}
+
+public static class PbBridge {
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr LoadLibrary(string p);
+  [DllImport("kernel32.dll", CharSet = CharSet.Ansi)] static extern IntPtr GetProcAddress(IntPtr m, string n);
+  static IntPtr Mod;
+  static T F<T>(string n) where T : class { IntPtr p = GetProcAddress(Mod, n); if (p == IntPtr.Zero) throw new Exception("bridge is missing " + n); return Marshal.GetDelegateForFunctionPointer(p, typeof(T)) as T; }
+  [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate void D_run();
+  [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate bool D_isJ(IntPtr h);
+  [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate bool D_ctxH(IntPtr h, out int vm, out long ac);
+  [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate bool D_info(int vm, long ac, IntPtr info);
+  [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate long D_child(int vm, long ac, int i);
+  [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate void D_rel(int vm, long o);
+  [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Unicode)] delegate bool D_val(int vm, long ac, StringBuilder v, short len);
+  [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate bool D_do(int vm, long ac, IntPtr todo, out int fail);
+  static D_run windowsRun; static D_isJ isJavaWindow; static D_ctxH contextFromHwnd; static D_info contextInfo, actionsOf;
+  static D_child childAt; static D_rel release; static D_val currentValue; static D_do doActions;
+
+  [StructLayout(LayoutKind.Sequential)] struct MSG { public IntPtr h; public uint m; public IntPtr w; public IntPtr l; public uint t; public int x; public int y; }
+  [DllImport("user32.dll")] static extern bool PeekMessage(out MSG m, IntPtr h, uint a, uint b, uint r);
+  [DllImport("user32.dll")] static extern bool TranslateMessage(ref MSG m);
+  [DllImport("user32.dll")] static extern IntPtr DispatchMessage(ref MSG m);
+
+  const int INFO = 6188, ACTS = 4 + 256 * 512, TODO = 4 + 32 * 512, CAP = 3000, MAXDEPTH = 40;
+  static IntPtr info, acts;
+  public static bool Ready;
+  public static List<PbNode> Nodes = new List<PbNode>();
+  static List<long> refs = new List<long>(), Acs = new List<long>();
+  static int vm;
+
+  // Load the bridge from a local copy (loading it from Pocket Bard's WindowsApps folder is refused) and start it.
+  public static void Start(string dllFolder) {
+    if (Ready) return;
+    Mod = LoadLibrary(dllFolder.TrimEnd('\\') + "\\windowsaccessbridge-64.dll");
+    if (Mod == IntPtr.Zero) throw new Exception("Could not load windowsaccessbridge-64.dll from " + dllFolder + " (error " + Marshal.GetLastWin32Error() + ")");
+    windowsRun = F<D_run>("Windows_run"); isJavaWindow = F<D_isJ>("isJavaWindow"); contextFromHwnd = F<D_ctxH>("getAccessibleContextFromHWND");
+    contextInfo = F<D_info>("getAccessibleContextInfo"); actionsOf = F<D_info>("getAccessibleActions");
+    childAt = F<D_child>("getAccessibleChildFromContext"); release = F<D_rel>("releaseJavaObject");
+    currentValue = F<D_val>("getCurrentAccessibleValueFromContext"); doActions = F<D_do>("doAccessibleActions");
+    info = Marshal.AllocHGlobal(INFO); acts = Marshal.AllocHGlobal(ACTS);
+    windowsRun(); Pump(2500);
+    Ready = true;
+  }
+
+  // The bridge talks to the JVM through window messages: wait by pumping them, never by sleeping.
+  public static void Pump(int ms) {
+    var end = DateTime.Now.AddMilliseconds(ms); MSG m;
+    do { while (PeekMessage(out m, IntPtr.Zero, 0, 0, 1)) { TranslateMessage(ref m); DispatchMessage(ref m); } System.Threading.Thread.Sleep(10); } while (DateTime.Now < end);
+  }
+
+  // Release the Java references of the previous walk so a session-long helper doesn't leak them.
+  static void Clear() {
+    foreach (var r in refs) release(vm, r);
+    refs.Clear(); Nodes.Clear(); Acs.Clear();
+  }
+
+  // Walk Pocket Bard's whole accessibility tree. Returns an error text, or null when it worked.
+  public static string Walk(long hwnd) {
+    Clear();
+    IntPtr h = new IntPtr(hwnd);
+    if (!isJavaWindow(h)) return "Pocket Bard's window is not visible to the Java Access Bridge (is the bridge enabled?)";
+    long root;
+    if (!contextFromHwnd(h, out vm, out root)) return "Could not reach Pocket Bard through the Java Access Bridge";
+    refs.Add(root);
+    Visit(root, 0);
+    return null;
+  }
+
+  static string W(IntPtr p, int off, int chars) { return Marshal.PtrToStringUni(IntPtr.Add(p, off), chars).Split('\0')[0]; }
+
+  static void Visit(long ac, int depth) {
+    if (Nodes.Count >= CAP || depth > MAXDEPTH) return;
+    for (int i = 0; i < INFO; i++) Marshal.WriteByte(info, i, 0);
+    if (!contextInfo(vm, ac, info)) return;
+    var n = new PbNode { Index = Nodes.Count, Depth = depth };
+    n.Name = W(info, 0, 1024).Replace("\n", " ");
+    n.Role = W(info, 4096 + 512, 256);
+    n.States = W(info, 4096 + 1536, 256);
+    const int b = 6144;
+    n.Children = Marshal.ReadInt32(info, b + 4);
+    bool hasAction = Marshal.ReadInt32(info, b + 28) != 0; int ifaces = Marshal.ReadInt32(info, b + 40);
+    n.Actions = "";
+    if (hasAction && actionsOf(vm, ac, acts)) {
+      int count = Marshal.ReadInt32(acts, 0); var l = new List<string>();
+      for (int i = 0; i < count && i < 256; i++) l.Add(W(acts, 4 + i * 512, 256));
+      n.Actions = string.Join(",", l);
+    }
+    if ((ifaces & 1) != 0) { var s = new StringBuilder(256); currentValue(vm, ac, s, 256); n.Value = s.ToString(); }
+    Nodes.Add(n); Acs.Add(ac);
+    for (int i = 0; i < n.Children && Nodes.Count < CAP; i++) {
+      long c = childAt(vm, ac, i);
+      if (c == 0) continue;
+      refs.Add(c);
+      Visit(c, depth + 1);
+    }
+  }
+
+  // Press one control from the latest walk with the bridge's "click" action. The only action this helper uses.
+  public static bool Click(int index) {
+    if (index < 0 || index >= Nodes.Count) return false;
+    if (!Nodes[index].Has("click")) return false;
+    IntPtr todo = Marshal.AllocHGlobal(TODO);
+    try {
+      for (int i = 0; i < TODO; i++) Marshal.WriteByte(todo, i, 0);
+      Marshal.WriteInt32(todo, 0, 1);
+      var bytes = Encoding.Unicode.GetBytes("click"); Marshal.Copy(bytes, 0, IntPtr.Add(todo, 4), bytes.Length);
+      int fail; return doActions(vm, Acs[index], todo, out fail);
+    } finally { Marshal.FreeHGlobal(todo); }
+  }
+}

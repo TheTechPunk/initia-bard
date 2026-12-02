@@ -1,0 +1,85 @@
+# Initia Bard
+
+A Windows tray app that plays [Initia](https://app.initia-ds.com)'s music cues in Pocket Bard: the cockpit's
+Music buttons, Lore's scene rotation, and anything Lore proposes that you Apply. It's only useful with an Initia
+account, since it pairs with Initia before it does anything.
+
+- **One file**, `InitiaBard.exe`. It runs on the .NET Framework that comes with Windows 10 and 11, needs no
+  install or admin rights, and keeps its settings in `%LOCALAPPDATA%\InitiaBard`.
+- **Safe by design.** It presses Pocket Bard's own buttons by name through the Java Access Bridge. It sends no
+  keyboard or mouse input and never reads or changes the foreground window, so it can't touch another app. It
+  works with Pocket Bard minimized.
+- **Limits.** Intensity stays manual. Scenes must be downloaded in Pocket Bard.
+
+## Download
+
+**[InitiaBard.exe](https://github.com/TheTechPunk/initia-bard/releases/latest/download/InitiaBard.exe)** (always the
+newest build). Every change on `main` rebuilds it. Or build it yourself: double-click `build.cmd`, which uses the
+C# compiler that ships with Windows.
+
+It isn't code-signed, so the first time you run it Windows may show "Windows protected your PC". Choose
+**More info › Run anyway**. Keep it in a folder you own (Downloads, Documents, Desktop), not Program Files, so it
+can update itself.
+
+## Updates
+
+Initia Bard updates itself. A minute after it starts and every 6 hours (or right-click › **Check for updates**)
+it reads this repository's latest release. A newer build is downloaded and checked against the release's
+`version.json` (size and SHA-256) and must really be Initia Bard. Then the app waits for any music cue to finish,
+swaps the exe in place and restarts, and the tray says "Updated to 2.1.N". If anything fails, the current copy
+keeps running and the log says why. If GitHub can't be reached, it asks Initia for the same release instead.
+A copy you build yourself is build 0, so the next release replaces it.
+
+## Set up a computer (about 1 minute)
+
+Run `InitiaBard.exe`. Setup opens on the first run, or later by double-clicking the tray icon:
+
+1. **Pocket Bard**: open it.
+2. **Java Access Bridge**: press *Turn on*. This sets the bridge for your Windows user only and copies the bridge
+   file from Pocket Bard's own Java folder. Then restart Pocket Bard once and press *Check*. *Turn off* undoes
+   the bridge setting.
+3. **Reach Initia**: press *Check*. If it says Cloudflare blocked it, the Bypass rule above is missing.
+4. **Pair**: press *Get code*. In Initia, go to **Settings › Music**, type the code and press **Pair**.
+5. Tick **Start with Windows**, then press **Done**.
+
+The tray icon (Lore's d20 with a music note) is green when it's connected, amber when Pocket Bard is closed, red when something's wrong (hover
+over it for the reason), and grey when it isn't set up. Right-click it for:
+- Check Pocket Bard now
+- Re-scan Pocket Bard library (about 5 min; nothing plays; making Pocket Bard's window tall finds more)
+- Pause music cues
+- Setup...
+- Start with Windows
+- Check for updates (shows the running version)
+- Open log
+- Quit
+
+## Error reports
+
+When something fails (a Pocket Bard switch, an update, a library scan, a crash, or Initia unreachable for a while),
+Initia Bard queues a short report in `%LOCALAPPDATA%\InitiaBard\errors-pending.json` and sends it after the next
+successful check-in. Lore reads them and tells you what to do. A report holds the error message, the app and
+Windows versions and what Pocket Bard was playing, never the device key or your files.
+
+## Remove a computer
+
+Go to Initia › Settings › Music › **Remove**. That computer stops at once, and pairing it again gives it a new key.
+
+## For the Initia admin
+
+Initia's `/bard/*` endpoints sit outside Cloudflare Access through one Access application: hostname
+`app.initia-ds.com`, path `bard/*`, policy Action **Bypass**, Include **Everyone**. The Worker answers them only
+for paired computers and limits each address (pairing starts, checks, pings and wrong keys). Delete that Access
+application to cut every computer off at once.
+
+## Files
+
+| File | What it does |
+| --- | --- |
+| `App.cs` | Tray icon, the cue loop (every 2 s) and the Setup window |
+| `PocketBard.cs` | Reading and switching Pocket Bard; the library catalog |
+| `PbBridge.cs` | Java Access Bridge calls (click actions only) |
+| `Initia.cs` | `/bard/*` calls with this computer's key |
+| `icon/` | The Bard Die icon: one `.ico` per tray state (16-256 px), embedded by `build.cmd`. Redraw with `build_bard_icon.py` → `node render.js` → `pack_ico.py` |
+| `Setup.cs` | Bridge on/off, the DLL copy, settings (key encrypted with DPAPI), Start with Windows |
+| `Updater.cs` | Auto-update: check, download, verify, swap the exe, restart |
+| `Reports.cs` | Error reports to Initia for Lore (queued on disk while offline; no keys, tokens or file contents) |

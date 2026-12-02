@@ -1,0 +1,88 @@
+// Talks to Initia's /bard/* endpoints. They sit behind a Cloudflare Access "Bypass" rule and accept
+// only this computer's device key, which pairing (a 6-digit code approved in Initia) hands out once.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Net;
+using System.Text;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+
+public class InitiaException : Exception { public int Status; public InitiaException(int s, string m) : base(m) { Status = s; } }
+
+public class Initia {
+  readonly string baseUrl; readonly string key;
+  public static readonly string Version = "2.1." + BuildInfo.Build; // the build number comes from build.cmd (BARD_BUILD)
+  static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 16 * 1024 * 1024 };
+  static Initia() { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; }
+  public Initia(string url, string deviceKey) { baseUrl = url.TrimEnd('/'); key = deviceKey; }
+
+  Dictionary<string, object> Send(string method, string path, object body) {
+    var req = (HttpWebRequest)WebRequest.Create(baseUrl + path);
+    req.Method = method; req.Timeout = 30000; req.ReadWriteTimeout = 30000;
+    req.AllowAutoRedirect = false; // Access answers a missing bypass rule with a redirect to its login page
+    req.UserAgent = "InitiaBard/" + Version;
+    req.Accept = "application/json";
+    if (key != null) req.Headers["Authorization"] = "Bearer " + key;
+    if (body != null) {
+      var bytes = Encoding.UTF8.GetBytes(Json.Serialize(body));
+      req.ContentType = "application/json"; req.ContentLength = bytes.Length;
+      using (var s = req.GetRequestStream()) s.Write(bytes, 0, bytes.Length);
+    }
+    HttpWebResponse res;
+    try { res = (HttpWebResponse)req.GetResponse(); }
+    catch (WebException e) {
+      res = e.Response as HttpWebResponse;
+      if (res == null) throw new InitiaException(0, "Can't reach Initia (" + e.Message + ")");
+    }
+    using (res) {
+      int code = (int)res.StatusCode;
+      string text; using (var r = new StreamReader(res.GetResponseStream(), Encoding.UTF8)) text = r.ReadToEnd();
+      if (code >= 300 && code < 400 || (res.ContentType ?? "").Contains("text/html"))
+        throw new InitiaException(code, "Cloudflare Access blocked Initia Bard. Add the Access rule for the path \"bard/*\" with Action Bypass (see the app's README).");
+      Dictionary<string, object> obj = null;
+      try { obj = Json.Deserialize<Dictionary<string, object>>(text); } catch { }
+      if (code >= 400) throw new InitiaException(code, obj != null && obj.ContainsKey("error") ? Convert.ToString(obj["error"]) : "Initia answered " + code);
+      return obj ?? new Dictionary<string, object>();
+    }
+  }
+  Task<Dictionary<string, object>> SendAsync(string method, string path, object body) { return Task.Run(() => Send(method, path, body)); }
+
+  public Task<Dictionary<string, object>> Ping() { return SendAsync("GET", "/bard/ping", null); }
+  public Task<Dictionary<string, object>> PairStart(string name) { return SendAsync("POST", "/bard/pair/start", D("name", name, "version", Version)); }
+  public Task<Dictionary<string, object>> PairCheck(string pairId) { return SendAsync("POST", "/bard/pair/check", D("pair_id", pairId)); }
+  public Task<Dictionary<string, object>> Poll(Dictionary<string, object> body) { body["version"] = Version; return SendAsync("POST", "/bard/poll", body); }
+  public Task<Dictionary<string, object>> Done(Dictionary<string, object> body) { body["version"] = Version; return SendAsync("POST", "/bard/done", body); }
+  public Task<Dictionary<string, object>> Errors(List<Dictionary<string, object>> reports) { return SendAsync("POST", "/bard/errors", D("version", Version, "reports", reports)); }
+  public Task<Dictionary<string, object>> Catalog(Dictionary<string, object> body) { return SendAsync("POST", "/bard/catalog", body); }
+
+  public Task<Dictionary<string, object>> UpdateInfo() { return SendAsync("GET", "/bard/update", null); }
+  // Streams the new InitiaBard.exe to a file (no JSON on success).
+  public Task DownloadUpdate(string file) {
+    return Task.Run(() => {
+      var req = (HttpWebRequest)WebRequest.Create(baseUrl + "/bard/update/exe");
+      req.Timeout = 60000; req.ReadWriteTimeout = 120000; req.AllowAutoRedirect = false;
+      req.UserAgent = "InitiaBard/" + Version; req.Headers["Authorization"] = "Bearer " + key;
+      HttpWebResponse res;
+      try { res = (HttpWebResponse)req.GetResponse(); }
+      catch (WebException e) {
+        res = e.Response as HttpWebResponse;
+        if (res == null) throw new InitiaException(0, "Can't reach Initia (" + e.Message + ")");
+        string text; using (res) using (var r = new StreamReader(res.GetResponseStream(), Encoding.UTF8)) text = r.ReadToEnd();
+        Dictionary<string, object> obj = null; try { obj = Json.Deserialize<Dictionary<string, object>>(text); } catch { }
+        throw new InitiaException((int)res.StatusCode, obj != null && obj.ContainsKey("error") ? Convert.ToString(obj["error"]) : "Initia answered " + (int)res.StatusCode);
+      }
+      using (res) {
+        if ((res.ContentType ?? "").IndexOf("octet-stream", StringComparison.OrdinalIgnoreCase) < 0) throw new InitiaException((int)res.StatusCode, "Initia didn't send a program file");
+        using (var s = res.GetResponseStream()) using (var f = File.Create(file)) s.CopyTo(f);
+      }
+    });
+  }
+
+  public static Dictionary<string, object> D(params object[] kv) {
+    var d = new Dictionary<string, object>();
+    for (int i = 0; i + 1 < kv.Length; i += 2) d[(string)kv[i]] = kv[i + 1];
+    return d;
+  }
+  public static string S(Dictionary<string, object> d, string k) { object v; return d != null && d.TryGetValue(k, out v) && v != null ? Convert.ToString(v) : null; }
+}

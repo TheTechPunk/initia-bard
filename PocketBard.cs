@@ -1,0 +1,221 @@
+// Pocket Bard, read and switched through the Java Access Bridge (PbBridge.cs). Port of tools/pb-helper/pb-helper.ps1,
+// whose flows were verified with Pocket Bard 3.2.4.
+//
+// SAFETY: the only action is the bridge's own "click" on a control found by its exact role and name. No keyboard
+// or mouse input is ever sent and the foreground window is never read or changed, so nothing can land in another app.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+
+public class PbNow {
+  public bool running; public string scene; public string state; public bool? playing;
+  public int? intensity; // Pocket Bard's Intensity slider, 0-100: read only (it can't be set from outside)
+  public Dictionary<string, object> ToJson() {
+    var d = new Dictionary<string, object>();
+    d["running"] = running; d["scene"] = scene; d["state"] = state; d["playing"] = playing; d["intensity"] = intensity;
+    return d;
+  }
+}
+
+public class PbItem { public string name; public string group; public List<string> tags = new List<string>(); }
+
+public static class PocketBard {
+  public static readonly string[] States = { "Off", "Explore", "Combat", "Victory" };
+  public static List<string> SceneList = new List<string>();
+  public static Action<string> Log = delegate { };
+
+  // Pocket Bard's main window, or 0 when it isn't open.
+  public static long Window() {
+    foreach (var p in Process.GetProcessesByName("Pocket Bard")) {
+      try { if (p.MainWindowHandle != IntPtr.Zero) return p.MainWindowHandle.ToInt64(); } catch { }
+    }
+    return 0;
+  }
+  public static string InstallFolder() {
+    foreach (var p in Process.GetProcessesByName("Pocket Bard")) {
+      try { return System.IO.Path.GetDirectoryName(p.MainModule.FileName); } catch { }
+    }
+    return null;
+  }
+
+  static void Walk(long hwnd) { var err = PbBridge.Walk(hwnd); if (err != null) throw new Exception(err); }
+  static PbNode Find(Func<PbNode, bool> pred) { return PbBridge.Nodes.FirstOrDefault(pred); }
+  static PbNode Key(string key) { return Find(n => n.Key == key); }
+  static bool On(PbNode n) { return n != null && (n.Value == "1" || n.Value == "1.0"); }
+
+  // Views, as the bridge shows them:
+  //   scene view: Music radios Off/Explore/Combat/Victory (selected = value 1); the title label sits just before Pause.
+  //   library:    scene tiles are labels with [click, Scene options]; the now-playing bar is a label with one child
+  //               and only [click]; with nothing playing it reads "Select a scene".
+  static bool SceneView() { return Key("radio button|Explore") != null; }
+  static string SceneTitle() {
+    var btn = Find(n => n.Role == "push button" && (n.Name == "Pause" || n.Name == "Play"));
+    if (btn != null && btn.Index > 0) { var t = PbBridge.Nodes[btn.Index - 1]; if (t.Role == "label") return t.Name; }
+    return null;
+  }
+  static PbNode NowPlayingBar() { return Find(n => n.Role == "label" && n.Children == 1 && n.Actions == "click"); }
+  static List<PbNode> Tiles() { return PbBridge.Nodes.Where(n => n.Role == "label" && n.Has("Scene options")).ToList(); }
+
+  // The slider that follows the "Intensity" label on the scene screen (JAB value 0.0-100.0, verified 2026-12-01).
+  static int? LastIntensity;
+  static int? ReadIntensity() {
+    var all = PbBridge.Nodes;
+    for (int i = 0; i < all.Count; i++) {
+      if (all[i].Role != "label" || all[i].Name != "Intensity") continue;
+      for (int j = i + 1; j < all.Count && j <= i + 4; j++) {
+        if (all[j].Role != "slider") continue;
+        double v;
+        if (double.TryParse((all[j].Value ?? "").Replace(",", "."), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v)) return (int)Math.Round(Math.Max(0, Math.Min(100, v)));
+        return null;
+      }
+    }
+    return null;
+  }
+
+  public static PbNow Read(long hwnd) {
+    var now = new PbNow();
+    if (hwnd == 0) return now;
+    now.running = true;
+    Walk(hwnd);
+    if (SceneView()) {
+      now.scene = SceneTitle();
+      foreach (var s in States) if (On(Key("radio button|" + s))) now.state = s;
+      if (Key("push button|Pause") != null) now.playing = true; else if (Key("push button|Play") != null) now.playing = false;
+      var i = ReadIntensity(); if (i != null) LastIntensity = i;
+    } else {
+      var bar = NowPlayingBar();
+      if (bar != null) now.scene = bar.Name;
+    }
+    now.intensity = LastIntensity; // the slider is only on the scene screen: keep the last value seen
+    var tiles = Tiles();
+    if (tiles.Count > 0) {
+      foreach (var t in tiles) if (!SceneList.Contains(t.Name)) SceneList.Add(t.Name);
+      SceneList.Sort(StringComparer.OrdinalIgnoreCase);
+    }
+    return now;
+  }
+
+  // Press a control, then wait (pumping bridge messages) until `until` is true or 4 s pass.
+  static void Press(PbNode node, string what, long hwnd, Func<bool> until) {
+    if (node == null) throw new Exception("Not found in Pocket Bard: " + what);
+    if (!PbBridge.Click(node.Index)) throw new Exception("Pocket Bard refused the click on " + what);
+    var end = DateTime.Now.AddSeconds(4);
+    do { PbBridge.Pump(250); Walk(hwnd); if (until == null || until()) return; } while (DateTime.Now < end);
+    throw new Exception("Pocket Bard did not respond to " + what);
+  }
+
+  // Switch scene and/or music state. Throws with a readable reason on failure.
+  public static PbNow Switch(string scene, string state) {
+    long hwnd = Window();
+    if (hwnd == 0) throw new Exception("Pocket Bard is not open");
+    Walk(hwnd);
+    if (!string.IsNullOrEmpty(scene) && !(SceneView() && SceneTitle() == scene)) {
+      if (SceneView()) Press(Key("push button|"), "the Back button", hwnd, () => !SceneView());
+      var lib = Key("page tab|Library");
+      if (lib != null && !lib.States.Contains("selected")) Press(lib, "the Library tab", hwnd, () => Tiles().Count > 0);
+      var tab = Key("page tab|Scenes");
+      if (tab != null && !tab.States.Contains("selected") && !Tiles().Any(t => t.Name == scene)) Press(tab, "the Scenes tab", hwnd, () => Tiles().Count > 0);
+      var tile = Tiles().FirstOrDefault(t => t.Name == scene);
+      if (tile == null) throw new Exception("Scene '" + scene + "' isn't in Pocket Bard's library. Download it in Pocket Bard first.");
+      Press(tile, "the '" + scene + "' tile", hwnd, () => { var b = NowPlayingBar(); return (b != null && b.Name == scene) || (SceneView() && SceneTitle() == scene); });
+      if (!SceneView()) Press(NowPlayingBar(), "the now-playing bar", hwnd, () => SceneView() && SceneTitle() == scene);
+    }
+    if (!string.IsNullOrEmpty(state)) {
+      if (!SceneView()) {
+        var bar = NowPlayingBar();
+        if (bar == null) throw new Exception("Nothing is playing in Pocket Bard, so there is no music to set to " + state + ". Send a scene too.");
+        Press(bar, "the now-playing bar", hwnd, SceneView);
+      }
+      if (!On(Key("radio button|" + state))) Press(Key("radio button|" + state), "the " + state + " button", hwnd, () => On(Key("radio button|" + state)));
+    }
+    return Read(hwnd);
+  }
+
+  /* ---------------- catalog: tabs and filter chips only, never a tile or row, so nothing plays ----------------
+     Pocket Bard's lists are windowed: the bridge sees only the rows on screen, and the chip row is windowed too.
+     Chips AND together and expose no checked state. So each tab is read unfiltered, with every visible chip on,
+     and with every pair of chips on, and the results are unioned. Every chip is clicked an even number of times
+     (on, read, off), so the filters end as they started. Verified approach (catalog run 2026-12-01). */
+  static List<string> Chips() { return PbBridge.Nodes.Where(n => n.Role == "check box" && n.Has("click")).Select(n => n.Name).Distinct().ToList(); }
+  static List<PbItem> ReadItems(bool scenesTab) {
+    var all = PbBridge.Nodes; string group = null; var items = new List<PbItem>();
+    for (int i = 0; i < all.Count; i++) {
+      var n = all[i];
+      if (n.Role == "label" && n.Actions == "" && n.Children == 0 && !string.IsNullOrEmpty(n.Name) && n.Name != "Pocket Bard") { group = n.Name; continue; }
+      if (scenesTab) { if (n.Role == "label" && n.Has("Scene options")) items.Add(new PbItem { name = n.Name, group = group }); }
+      else if (n.Role == "unknown" && n.Actions == "click" && i + 1 < all.Count && all[i + 1].Role == "label" && !string.IsNullOrEmpty(all[i + 1].Name))
+        items.Add(new PbItem { name = all[i + 1].Name, group = group });
+    }
+    return items;
+  }
+  static void ToggleChip(string chip, long hwnd) {
+    var c = Key("check box|" + chip);
+    if (c == null) throw new Exception("the " + chip + " filter is not on screen");
+    if (!PbBridge.Click(c.Index)) throw new Exception("Pocket Bard refused the click on the " + chip + " filter");
+    PbBridge.Pump(1200); Walk(hwnd);
+  }
+  static List<PbItem> ReadTab(string tabName, long hwnd, List<string> tagsOut) {
+    bool scenesTab = tabName == "Scenes";
+    var found = new List<PbItem>(); var byName = new Dictionary<string, PbItem>(); var pairs = new HashSet<string>();
+    Action<string[]> note = on => {
+      foreach (var it in ReadItems(scenesTab)) {
+        PbItem e;
+        if (!byName.TryGetValue(it.name, out e)) { e = new PbItem { name = it.name, group = it.group }; byName[it.name] = e; found.Add(e); }
+        if (e.group == null && it.group != null) e.group = it.group;
+        foreach (var t in on) if (!e.tags.Contains(t)) e.tags.Add(t);
+      }
+    };
+    note(new string[0]);
+    string bases = string.Join("|", ReadItems(scenesTab).Select(x => x.name));
+    foreach (var a in Chips()) {
+      try { ToggleChip(a, hwnd); } catch (Exception ex) { Log("Catalog: " + tabName + " " + a + " filter: " + ex.Message); continue; }
+      if (!tagsOut.Contains(a)) tagsOut.Add(a);
+      note(new[] { a });
+      foreach (var b in Chips().Where(x => x != a).ToList()) {
+        var key = string.CompareOrdinal(a, b) < 0 ? a + "|" + b : b + "|" + a;
+        if (!pairs.Add(key)) continue;
+        try { ToggleChip(b, hwnd); } catch (Exception ex) { Log("Catalog: " + tabName + " " + a + "+" + b + " filter: " + ex.Message); continue; }
+        if (!tagsOut.Contains(b)) tagsOut.Add(b);
+        note(new[] { a, b });
+        ToggleChip(b, hwnd); // a failure here would leave a filter on: let it stop the catalog
+      }
+      ToggleChip(a, hwnd);
+    }
+    if (string.Join("|", ReadItems(scenesTab).Select(x => x.name)) != bases) Log("Catalog: WARNING the " + tabName + " list differs from how it started; check Pocket Bard's filters.");
+    Log("Catalog: " + tabName + " " + found.Count + " items, " + pairs.Count + " chip pairs");
+    return found;
+  }
+
+  public static Dictionary<string, object> Catalog(string version) {
+    long hwnd = Window();
+    if (hwnd == 0) throw new Exception("Pocket Bard is not open");
+    Walk(hwnd);
+    bool wasSceneView = SceneView();
+    if (wasSceneView) Press(Key("push button|"), "the Back button", hwnd, () => !SceneView());
+    var lib = Key("page tab|Library");
+    if (lib != null && !lib.States.Contains("selected")) Press(lib, "the Library tab", hwnd, () => Key("page tab|Scenes") != null);
+    var start = Find(n => n.Role == "page tab" && (n.Name == "Scenes" || n.Name == "Ambiences" || n.Name == "One-shots") && n.States.Contains("selected"));
+    string startTab = start != null ? start.Name : "Scenes";
+    var outp = new Dictionary<string, object>();
+    outp["version"] = version;
+    var sceneTags = new List<string>(); var ignore = new List<string>();
+    foreach (var tabName in new[] { "Ambiences", "One-shots", "Scenes" }) {
+      var tab = Key("page tab|" + tabName);
+      if (tab == null) { Log("Catalog: no " + tabName + " tab"); continue; }
+      string tn = tabName;
+      if (!tab.States.Contains("selected")) { Press(tab, "the " + tabName + " tab", hwnd, () => { var t = Key("page tab|" + tn); return t != null && t.States.Contains("selected"); }); PbBridge.Pump(800); Walk(hwnd); }
+      var items = ReadTab(tabName, hwnd, tabName == "Scenes" ? sceneTags : ignore);
+      if (tabName == "Ambiences") outp["ambiences"] = items.Select(x => x.name).ToList();
+      else if (tabName == "One-shots") outp["oneShots"] = items.Select(x => x.name).ToList();
+      else {
+        outp["tags"] = sceneTags;
+        outp["scenes"] = items.Select(x => { var d = new Dictionary<string, object>(); d["name"] = x.name; d["group"] = x.group; d["tags"] = x.tags; return d; }).ToList();
+        foreach (var x in items) if (!SceneList.Contains(x.name)) SceneList.Add(x.name);
+      }
+    }
+    if (startTab != "Scenes") { var t = Key("page tab|" + startTab); if (t != null) Press(t, "the " + startTab + " tab", hwnd, () => { var x = Key("page tab|" + startTab); return x != null && x.States.Contains("selected"); }); }
+    if (wasSceneView) { var bar = NowPlayingBar(); if (bar != null) Press(bar, "the now-playing bar", hwnd, SceneView); }
+    return outp;
+  }
+}

@@ -1,0 +1,396 @@
+// Initia Bard: a tray app that plays Initia's music cues in Pocket Bard.
+// First run opens Setup (Pocket Bard, Java Access Bridge, Initia, pairing). After that it sits in the tray,
+// checks Initia every 2 seconds, and switches Pocket Bard's scene and music state by name through the bridge.
+// All bridge work runs on the UI thread (the bridge needs this thread's message pump); network calls don't.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+static class Program {
+  [STAThread]
+  static void Main(string[] args) {
+    bool first;
+    bool updated = args.Contains("--updated");
+    using (var m = new Mutex(true, @"Local\InitiaBard", out first)) {
+      // Just updated: the old copy is still quitting, so wait for it.
+      if (!first && updated) { try { first = m.WaitOne(TimeSpan.FromSeconds(30)); } catch (AbandonedMutexException) { first = true; } }
+      if (!first) { MessageBox.Show("Initia Bard is already running (look for its icon in the tray).", "Initia Bard"); return; }
+      // Crashes are logged and queued for Initia (Reports.cs), then sent on the next start or poll.
+      Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+      Application.ThreadException += (s, e) => { BardApp.Log("Unexpected error: " + e.Exception); Reports.Add("unhandled-exception", e.Exception); };
+      AppDomain.CurrentDomain.UnhandledException += (s, e) => { var x = e.ExceptionObject as Exception; if (x != null) { BardApp.Log("Crash: " + x); Reports.Add("crash", x); } };
+      Application.EnableVisualStyles();
+      Application.SetCompatibleTextRenderingDefault(false);
+      Application.Run(new BardApp(args.Contains("--setup"), updated));
+    }
+  }
+}
+
+class BardApp : ApplicationContext {
+  BardSettings settings;
+  readonly NotifyIcon tray = new NotifyIcon();
+  readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
+  readonly ToolStripMenuItem statusItem = new ToolStripMenuItem("Starting...") { Enabled = false };
+  readonly ToolStripMenuItem pauseItem = new ToolStripMenuItem("Pause music cues");
+  readonly ToolStripMenuItem autoItem = new ToolStripMenuItem("Start with Windows");
+  Initia initia; PbNow now; DateTime lastRead = DateTime.MinValue, lastScenes = DateTime.MinValue;
+  string sentScenes = ""; bool busy, bridgeStarted, warnedOffline; int failures; string lastProblem;
+  Dictionary<string, object> pendingCatalog;
+  bool catalogAsked; // Initia said it has no library scan: answered once per run (saved scan, or a nudge to Re-scan)
+  SetupForm setupForm;
+  readonly System.Windows.Forms.Timer updateTimer = new System.Windows.Forms.Timer();
+  readonly ToolStripMenuItem updateItem = new ToolStripMenuItem("Check for updates");
+  bool justUpdated, updating;
+
+  public BardApp(bool forceSetup, bool updated) {
+    justUpdated = updated;
+    settings = Setup.Load();
+    PocketBard.Log = Log;
+    Log("Initia Bard " + Initia.Version + " started.");
+    var menu = new ContextMenuStrip();
+    menu.Items.Add(statusItem);
+    menu.Items.Add(new ToolStripSeparator());
+    menu.Items.Add("Check Pocket Bard now", null, delegate { CheckNow(); });
+    menu.Items.Add("Re-scan Pocket Bard library (about 5 min)", null, delegate { Rescan(); });
+    menu.Items.Add(pauseItem);
+    pauseItem.Click += delegate { pauseItem.Checked = !pauseItem.Checked; Log(pauseItem.Checked ? "Cues paused." : "Cues resumed."); };
+    menu.Items.Add(new ToolStripSeparator());
+    menu.Items.Add("Setup...", null, delegate { OpenSetup(); });
+    autoItem.Checked = Setup.Autostart;
+    autoItem.Click += delegate { Setup.Autostart = !Setup.Autostart; autoItem.Checked = Setup.Autostart; };
+    menu.Items.Add(autoItem);
+    updateItem.Text = "Check for updates (now " + Initia.Version + ")";
+    updateItem.Click += async delegate { await CheckUpdate(true); };
+    menu.Items.Add(updateItem);
+    menu.Items.Add("Open log", null, delegate { try { Process.Start("notepad.exe", "\"" + Setup.LogFile + "\""); } catch { } });
+    menu.Items.Add(new ToolStripSeparator());
+    menu.Items.Add("Quit", null, delegate { tray.Visible = false; timer.Stop(); ExitThread(); });
+    tray.ContextMenuStrip = menu;
+    tray.DoubleClick += delegate { OpenSetup(); };
+    SetIcon("grey", "Initia Bard: starting");
+    tray.Visible = true;
+
+    timer.Interval = Math.Max(1, settings.pollSeconds) * 1000;
+    timer.Tick += async delegate { await Tick(); };
+    // Updates: a minute after start, then every 6 hours.
+    updateTimer.Interval = 60 * 1000;
+    updateTimer.Tick += async delegate { updateTimer.Interval = 6 * 3600 * 1000; await CheckUpdate(false); };
+    if (justUpdated) { Log("Updated to " + Initia.Version + "."); tray.ShowBalloonTip(4000, "Initia Bard", "Updated to " + Initia.Version + ".", ToolTipIcon.Info); }
+    if (forceSetup || !Ready()) OpenSetup(); else Begin();
+  }
+
+  bool Ready() { return Setup.Unprotect(settings.deviceKey) != null && Setup.BridgeDllFolder(settings) != null; }
+
+  void Begin() {
+    settings = Setup.Load();
+    initia = new Initia(settings.url, Setup.Unprotect(settings.deviceKey));
+    try { if (!bridgeStarted) { PbBridge.Start(Setup.BridgeDllFolder(settings)); bridgeStarted = true; } }
+    catch (Exception e) { Problem("Bridge: " + e.Message); Reports.Add("bridge-start-failed", e); return; }
+    timer.Start();
+    updateTimer.Start();
+  }
+
+  void OpenSetup() {
+    if (setupForm != null && !setupForm.IsDisposed) { setupForm.Activate(); return; }
+    timer.Stop();
+    setupForm = new SetupForm(settings, delegate { bridgeStarted = bridgeStarted || PbBridge.Ready; });
+    setupForm.FormClosed += delegate { settings = Setup.Load(); autoItem.Checked = Setup.Autostart; if (Ready()) Begin(); else SetIcon("grey", "Initia Bard: not set up (double-click)"); };
+    setupForm.Show();
+  }
+
+  async Task Tick() {
+    if (busy) return;
+    busy = true;
+    try {
+      long hwnd = PocketBard.Window();
+      if ((DateTime.Now - lastRead).TotalSeconds >= 6) {
+        try { now = PocketBard.Read(hwnd); } catch (Exception e) { now = new PbNow { running = hwnd != 0 }; Log("Read failed: " + e.Message); }
+        lastRead = DateTime.Now;
+      }
+      var body = Initia.D("accept", hwnd != 0 && !pauseItem.Checked, "now", now != null ? now.ToJson() : null);
+      var list = string.Join("|", PocketBard.SceneList);
+      if (list != "" && (list != sentScenes || (DateTime.Now - lastScenes).TotalMinutes >= 10)) { body["scenes"] = PocketBard.SceneList.ToList(); sentScenes = list; lastScenes = DateTime.Now; }
+      var r = await initia.Poll(body);
+      if (failures > 0) timer.Interval = Math.Max(1, settings.pollSeconds) * 1000;
+      failures = 0; warnedOffline = false;
+      if (pendingCatalog != null) { var c = pendingCatalog; pendingCatalog = null; await SendCatalog(c); }
+      else if (r.ContainsKey("needCatalog") && Equals(r["needCatalog"], true) && !catalogAsked) { catalogAsked = true; OfferSavedCatalog(); }
+      var cue = r.ContainsKey("cue") ? r["cue"] as Dictionary<string, object> : null;
+      if (cue != null) await RunCue(cue);
+      string what = now == null || !now.running ? "Pocket Bard closed" : (now.scene ?? "nothing playing") + (now.state != null ? " · " + now.state : "");
+      SetIcon(hwnd == 0 ? "amber" : "green", "Initia Bard: connected · " + what);
+      if (justUpdated) { justUpdated = false; Updater.Cleanup(); }
+      var flush = Reports.Flush(initia); // queued error reports, in the background
+      lastProblem = null;
+    } catch (InitiaException e) {
+      if (e.Status == 401) { Problem("Not paired any more: open Setup and pair again."); timer.Stop(); }
+      else Backoff(e.Message);
+    } catch (Exception e) { Backoff(e.Message); }
+    finally { busy = false; }
+  }
+
+  async Task RunCue(Dictionary<string, object> cue) {
+    string scene = Initia.S(cue, "scene"), state = Initia.S(cue, "state"), src = Initia.S(cue, "source");
+    Log("Cue " + Initia.S(cue, "id") + " from " + src + ": scene=" + scene + " state=" + state);
+    var done = Initia.D("id", cue["id"]);
+    try {
+      var sw = Stopwatch.StartNew();
+      now = PocketBard.Switch(scene, state); lastRead = DateTime.Now;
+      Log("  done in " + sw.ElapsedMilliseconds + " ms: now " + now.scene + " / " + now.state);
+      done["ok"] = true; done["now"] = now.ToJson();
+    } catch (Exception e) {
+      Log("  failed: " + e.Message);
+      Reports.Add("pb-switch-failed", e, new Dictionary<string, string> { { "scene", scene }, { "state", state }, { "source", src }, { "pb_scene", now != null ? now.scene : null }, { "pb_running", now != null ? now.running.ToString() : null } });
+      done["ok"] = false; done["error"] = e.Message;
+      tray.ShowBalloonTip(4000, "Initia Bard", "Couldn't play " + (scene ?? state) + ": " + e.Message, ToolTipIcon.Warning);
+    }
+    await initia.Done(done);
+  }
+
+  // Auto-update (Updater.cs). Downloads off the UI thread; swaps only between cues.
+  async Task CheckUpdate(bool byHand) {
+    if (updating) return;
+    if (initia == null) { if (byHand) tray.ShowBalloonTip(3000, "Initia Bard", "Finish Setup first.", ToolTipIcon.Info); return; }
+    updating = true;
+    try {
+      var u = await Updater.Fetch(initia);
+      if (u == null) { if (byHand) tray.ShowBalloonTip(3000, "Initia Bard", "Initia Bard " + Initia.Version + " is the latest.", ToolTipIcon.Info); return; }
+      Log("Update " + u.version + " downloaded and verified.");
+      for (int i = 0; busy && i < 30; i++) await Task.Delay(1000);
+      if (busy) { Log("Update waits: still busy."); return; }
+      busy = true; timer.Stop();
+      tray.ShowBalloonTip(3000, "Initia Bard", "Updating to " + u.version + "...", ToolTipIcon.Info);
+      try { Updater.Install(u, BuildInfo.Build); }
+      catch (Exception e) {
+        busy = false; timer.Start();
+        string where = e is UnauthorizedAccessException ? " Move InitiaBard.exe to a folder you own (Downloads or Documents) and start it from there." : "";
+        Log("Update failed: " + e.Message);
+        Reports.Add("update-install-failed", e, new Dictionary<string, string> { { "to", u.version } });
+        tray.ShowBalloonTip(6000, "Initia Bard", "Couldn't install " + u.version + ": " + e.Message + where, ToolTipIcon.Warning);
+        return;
+      }
+      Log("Restarting as " + u.version + ".");
+      tray.Visible = false; ExitThread();
+    } catch (Exception e) {
+      Log("Update check failed: " + e.Message);
+      var ie = e as InitiaException;
+      if (ie != null && ie.Status == 503 && !byHand) return; // updates not set up in Initia yet: stay quiet
+      if (ie == null || ie.Status != 0) Reports.Add("update-check-failed", e); // not for "offline"
+      if (byHand) tray.ShowBalloonTip(5000, "Initia Bard", "Update check failed: " + e.Message, ToolTipIcon.Warning);
+    } finally { updating = false; }
+  }
+
+  void Backoff(string msg) {
+    failures++;
+    timer.Interval = Math.Min(30000, Math.Max(settings.pollSeconds * 1000, 2000 * failures));
+    if (msg != lastProblem) Log("Problem: " + msg);
+    lastProblem = msg;
+    SetIcon("red", "Initia Bard: " + Trim(msg, 50));
+    if (failures >= 3 && !warnedOffline) { warnedOffline = true; Reports.Add("warn", "poll-failed", msg); tray.ShowBalloonTip(4000, "Initia Bard", msg, ToolTipIcon.Warning); }
+  }
+  void Problem(string msg) { Log(msg); SetIcon("red", "Initia Bard: " + Trim(msg, 50)); tray.ShowBalloonTip(5000, "Initia Bard", msg, ToolTipIcon.Warning); }
+
+  void CheckNow() {
+    if (busy || !bridgeStarted) { tray.ShowBalloonTip(3000, "Initia Bard", bridgeStarted ? "Busy, try again in a moment." : "Finish Setup first.", ToolTipIcon.Info); return; }
+    busy = true;
+    try {
+      long hwnd = PocketBard.Window();
+      if (hwnd == 0) { tray.ShowBalloonTip(3000, "Initia Bard", "Pocket Bard is not open.", ToolTipIcon.Info); return; }
+      now = PocketBard.Read(hwnd); lastRead = DateTime.Now;
+      tray.ShowBalloonTip(4000, "Initia Bard", "Pocket Bard: " + (now.scene ?? "nothing playing") + (now.state != null ? ", " + now.state : "") + ". " + PocketBard.SceneList.Count + " scenes seen.", ToolTipIcon.Info);
+    } catch (Exception e) { tray.ShowBalloonTip(4000, "Initia Bard", e.Message, ToolTipIcon.Warning); }
+    finally { busy = false; }
+  }
+
+  void Rescan() {
+    if (busy || !bridgeStarted) { tray.ShowBalloonTip(3000, "Initia Bard", bridgeStarted ? "Busy, try again in a moment." : "Finish Setup first.", ToolTipIcon.Info); return; }
+    busy = true;
+    tray.ShowBalloonTip(4000, "Initia Bard", "Scanning Pocket Bard's library. This takes about 5 minutes; nothing will play. Making Pocket Bard's window tall finds more.", ToolTipIcon.Info);
+    try {
+      var c = PocketBard.Catalog(Initia.Version);
+      try { File.WriteAllText(Path.Combine(Setup.Home, "pb-catalog.json"), new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(c)); } catch { }
+      pendingCatalog = c; // sent on the next poll, off the UI thread
+      var scenes = c.ContainsKey("scenes") ? ((System.Collections.ICollection)c["scenes"]).Count : 0;
+      Log("Catalog: " + scenes + " scenes.");
+    } catch (Exception e) { Log("Catalog failed: " + e.Message); Reports.Add("catalog-failed", e); tray.ShowBalloonTip(5000, "Initia Bard", "Library scan failed: " + e.Message, ToolTipIcon.Warning); }
+    finally { busy = false; }
+  }
+  async Task SendCatalog(Dictionary<string, object> c) {
+    try { var r = await initia.Catalog(c); Log("Catalog sent: " + Initia.S(r, "scenes") + " scenes."); tray.ShowBalloonTip(4000, "Initia Bard", "Library sent to Initia: " + Initia.S(r, "scenes") + " scenes.", ToolTipIcon.Info); }
+    catch (Exception e) { Log("Catalog upload failed: " + e.Message); Reports.Add("catalog-upload-failed", e); tray.ShowBalloonTip(6000, "Initia Bard", "Couldn't send the library to Initia: " + e.Message, ToolTipIcon.Warning); }
+  }
+
+  // Initia has no library scan: send the last one saved on this PC, or ask for a Re-scan (it clicks Pocket Bard's
+  // filters for about 5 minutes, so it never starts by itself).
+  void OfferSavedCatalog() {
+    var file = Path.Combine(Setup.Home, "pb-catalog.json");
+    try {
+      if (File.Exists(file)) {
+        var c = new System.Web.Script.Serialization.JavaScriptSerializer { MaxJsonLength = 16 * 1024 * 1024 }.Deserialize<Dictionary<string, object>>(File.ReadAllText(file));
+        if (c != null && c.ContainsKey("scenes")) { pendingCatalog = c; Log("Initia has no library scan: sending the one saved on " + File.GetLastWriteTime(file).ToString("d MMM") + "."); return; }
+      }
+    } catch (Exception e) { Log("Saved catalog unreadable: " + e.Message); }
+    Log("Initia has no library scan and none is saved here.");
+    tray.ShowBalloonTip(8000, "Initia Bard", "Initia doesn't have your full Pocket Bard library yet. Right-click this icon and choose Re-scan Pocket Bard library (about 5 minutes, nothing plays).", ToolTipIcon.Info);
+  }
+
+  static string Trim(string s, int n) { return s.Length <= n ? s : s.Substring(0, n - 1) + "…"; }
+  // Tray status = phosphor colour of the Bard Die icon (icon/initia-bard-<state>.ico, embedded at build time).
+  static readonly Dictionary<string, Icon> icons = new Dictionary<string, Icon>();
+  public static Icon BardIcon(string state, Size size) {
+    var key = state + size.Width;
+    Icon ic;
+    if (!icons.TryGetValue(key, out ic)) {
+      using (var s = typeof(BardApp).Assembly.GetManifestResourceStream("initia-bard-" + state + ".ico")) ic = new Icon(s, size);
+      icons[key] = ic;
+    }
+    return ic;
+  }
+  void SetIcon(string state, string tip) {
+    tray.Icon = BardIcon(state, SystemInformation.SmallIconSize);
+    tray.Text = Trim(tip, 63);
+    statusItem.Text = Trim(tip.Replace("Initia Bard: ", ""), 70);
+  }
+
+  public static void Log(string msg) {
+    try {
+      Directory.CreateDirectory(Setup.Home);
+      if (File.Exists(Setup.LogFile) && new FileInfo(Setup.LogFile).Length > 1024 * 1024) File.Copy(Setup.LogFile, Setup.LogFile + ".old", true);
+      if (File.Exists(Setup.LogFile + ".old") && File.Exists(Setup.LogFile) && new FileInfo(Setup.LogFile).Length > 1024 * 1024) File.Delete(Setup.LogFile);
+      File.AppendAllText(Setup.LogFile, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + msg + Environment.NewLine);
+    } catch { }
+  }
+}
+
+
+/* ---------------- Setup: four steps, each with a check and a fix ---------------- */
+class SetupForm : Form {
+  readonly BardSettings s; readonly Action onBridge;
+  readonly Label pbStatus = new Label(), jabStatus = new Label(), netStatus = new Label(), pairStatus = new Label(), codeLabel = new Label();
+  readonly Button pbBtn = new Button(), jabBtn = new Button(), netBtn = new Button(), pairBtn = new Button(), doneBtn = new Button(), undoBtn = new Button();
+  readonly TextBox urlBox = new TextBox(), nameBox = new TextBox();
+  readonly CheckBox autoBox = new CheckBox();
+  string pairId; System.Windows.Forms.Timer pairTimer;
+
+  public SetupForm(BardSettings settings, Action onBridgeStarted) {
+    s = settings; onBridge = onBridgeStarted;
+    Text = "Initia Bard setup"; Icon = BardApp.BardIcon("green", new Size(32, 32)); Width = 560; Height = 560; FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen;
+    Font = new Font("Segoe UI", 9.5f);
+    var y = 12;
+    Controls.Add(new Label { Text = "Initia Bard plays Initia's music cues in Pocket Bard. It presses Pocket Bard's buttons by name (Java Access Bridge): no keyboard, no mouse, works minimized.", Left = 14, Top = y, Width = 520, Height = 40 });
+    y += 48;
+    y = Step(y, "1. Pocket Bard", pbStatus, pbBtn, "Check", delegate { CheckPb(); });
+    y = Step(y, "2. Java Access Bridge (for your Windows user only)", jabStatus, jabBtn, "Turn on", delegate { FixBridge(); });
+    undoBtn.Text = "Turn off"; undoBtn.Left = 340; undoBtn.Top = y - 34; undoBtn.Width = 90; undoBtn.Click += delegate { Setup.TurnOffBridge(); CheckBridge(); }; Controls.Add(undoBtn);
+    Controls.Add(new Label { Text = "Initia address", Left = 30, Top = y + 4, Width = 100 });
+    urlBox.Left = 130; urlBox.Top = y; urlBox.Width = 300; urlBox.Text = s.url; Controls.Add(urlBox);
+    y += 30;
+    y = Step(y, "3. Reach Initia", netStatus, netBtn, "Check", async delegate { await CheckNet(); });
+    Controls.Add(new Label { Text = "This computer", Left = 30, Top = y + 4, Width = 100 });
+    nameBox.Left = 130; nameBox.Top = y; nameBox.Width = 300; nameBox.Text = s.deviceName; Controls.Add(nameBox);
+    y += 30;
+    y = Step(y, "4. Pair with Initia", pairStatus, pairBtn, "Get code", async delegate { await StartPair(); });
+    codeLabel.Left = 30; codeLabel.Top = y; codeLabel.Width = 500; codeLabel.Height = 44; codeLabel.Font = new Font("Segoe UI", 20f, FontStyle.Bold); Controls.Add(codeLabel);
+    y += 52;
+    autoBox.Text = "Start Initia Bard when I sign in to Windows"; autoBox.Left = 14; autoBox.Top = y; autoBox.Width = 400; autoBox.Checked = Setup.Autostart || string.IsNullOrEmpty(s.deviceKey); Controls.Add(autoBox);
+    doneBtn.Text = "Done"; doneBtn.Left = 430; doneBtn.Top = y + 30; doneBtn.Width = 90; doneBtn.Click += delegate { Save(); Close(); }; Controls.Add(doneBtn);
+    Shown += async delegate { CheckPb(); CheckBridge(); if (Setup.BridgeOn()) await CheckNet(); ShowPaired(); };
+  }
+
+  int Step(int y, string title, Label status, Button btn, string btnText, EventHandler click) {
+    Controls.Add(new Label { Text = title, Left = 14, Top = y, Width = 420, Font = new Font(Font, FontStyle.Bold) });
+    status.Left = 30; status.Top = y + 22; status.Width = 300; status.Height = 36; Controls.Add(status);
+    btn.Text = btnText; btn.Left = 440; btn.Top = y + 18; btn.Width = 90; btn.Click += click; Controls.Add(btn);
+    return y + 62;
+  }
+  void Ok(Label l, string t) { l.ForeColor = Color.SeaGreen; l.Text = "✓ " + t; }
+  void Bad(Label l, string t) { l.ForeColor = Color.Firebrick; l.Text = t; }
+
+  void Save() {
+    s.url = urlBox.Text.Trim().TrimEnd('/');
+    s.deviceName = nameBox.Text.Trim() == "" ? Environment.MachineName : nameBox.Text.Trim();
+    Setup.Save(s);
+    try { Setup.Autostart = autoBox.Checked; } catch { }
+  }
+
+  void CheckPb() {
+    var folder = PocketBard.InstallFolder();
+    if (folder == null) Bad(pbStatus, "Pocket Bard isn't open. Open it (download your scenes there), then Check.");
+    else Ok(pbStatus, "Pocket Bard is open.");
+  }
+
+  void CheckBridge() {
+    if (!Setup.BridgeOn()) { Bad(jabStatus, "Off. Turn on, then restart Pocket Bard."); jabBtn.Text = "Turn on"; return; }
+    if (Setup.BridgeDllFolder(s) == null) { Bad(jabStatus, "On, but the bridge file isn't copied yet. Open Pocket Bard, then Turn on."); jabBtn.Text = "Turn on"; return; }
+    try {
+      if (!PbBridge.Ready) { PbBridge.Start(Setup.BridgeDllFolder(s)); onBridge(); }
+      long h = PocketBard.Window();
+      if (h == 0) { Ok(jabStatus, "On. Open Pocket Bard to test it."); jabBtn.Text = "Check"; return; }
+      var n = PocketBard.Read(h);
+      Ok(jabStatus, "Working: " + (n.scene ?? "nothing playing") + (n.state != null ? ", " + n.state : "") + ".");
+      jabBtn.Text = "Check";
+    } catch (Exception e) { Bad(jabStatus, "On, but Pocket Bard isn't answering yet. Restart Pocket Bard, then Check. (" + e.Message + ")"); jabBtn.Text = "Check"; }
+  }
+  void FixBridge() {
+    try {
+      if (!Setup.BridgeOn()) {
+        Setup.TurnOnBridge();
+        BardApp.Log("Java Access Bridge turned on for this user.");
+      }
+      if (Setup.BridgeDllFolder(s) == null) { s.jabDir = Setup.CopyBridgeDll(PocketBard.InstallFolder()); Setup.Save(s); BardApp.Log("Bridge DLL copied to " + s.jabDir); }
+      if (!PbBridge.Ready && PocketBard.Window() != 0) {
+        try { PbBridge.Start(Setup.BridgeDllFolder(s)); onBridge(); if (PbBridge.Walk(PocketBard.Window()) != null) throw new Exception("restart"); }
+        catch { MessageBox.Show(this, "Now close Pocket Bard completely and open it again, then press Check.", "Initia Bard"); }
+      }
+    } catch (Exception e) { Bad(jabStatus, e.Message); return; }
+    CheckBridge();
+  }
+
+  async Task CheckNet() {
+    netBtn.Enabled = false; netStatus.ForeColor = Color.Black; netStatus.Text = "Checking...";
+    try { await new Initia(urlBox.Text.Trim(), null).Ping(); Ok(netStatus, "Initia answers."); }
+    catch (Exception e) { Bad(netStatus, e.Message); }
+    netBtn.Enabled = true;
+  }
+
+  void ShowPaired() { if (Setup.Unprotect(s.deviceKey) != null) Ok(pairStatus, "Paired as " + s.deviceName + ". Get code pairs again."); else pairStatus.Text = "Not paired yet."; }
+
+  async Task StartPair() {
+    Save();
+    pairBtn.Enabled = false; codeLabel.Text = "";
+    try {
+      var r = await new Initia(s.url, null).PairStart(s.deviceName);
+      pairId = Initia.S(r, "pair_id");
+      var code = Initia.S(r, "code");
+      codeLabel.Text = code.Substring(0, 3) + " " + code.Substring(3);
+      pairStatus.ForeColor = Color.Black;
+      pairStatus.Text = "In Initia: Settings › Music › type this code › Pair. Waiting...";
+      if (pairTimer != null) pairTimer.Stop();
+      pairTimer = new System.Windows.Forms.Timer { Interval = 2000 };
+      var started = DateTime.Now;
+      pairTimer.Tick += async delegate {
+        pairTimer.Stop();
+        try {
+          var c = await new Initia(s.url, null).PairCheck(pairId);
+          var st = Initia.S(c, "status");
+          if (st == "approved") {
+            s.deviceKey = Setup.Protect(Initia.S(c, "key")); s.deviceId = Initia.S(c, "device_id"); Setup.Save(s);
+            codeLabel.Text = ""; Ok(pairStatus, "Paired as " + s.deviceName + ". Press Done."); pairBtn.Enabled = true;
+            BardApp.Log("Paired as " + s.deviceName + ".");
+            return;
+          }
+          if (st == "expired" || (DateTime.Now - started).TotalMinutes > 10) { codeLabel.Text = ""; Bad(pairStatus, "The code expired. Get a new one."); pairBtn.Enabled = true; return; }
+        } catch (Exception e) { pairStatus.Text = "Waiting... (" + e.Message + ")"; }
+        pairTimer.Start();
+      };
+      pairTimer.Start();
+    } catch (Exception e) { Bad(pairStatus, e.Message); pairBtn.Enabled = true; }
+  }
+  protected override void OnFormClosed(FormClosedEventArgs e) { if (pairTimer != null) pairTimer.Stop(); base.OnFormClosed(e); }
+}

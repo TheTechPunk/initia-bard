@@ -1,0 +1,42 @@
+# Builds InitiaBard.exe on Windows and publishes it, with version.json (build number, size, SHA-256), as the
+# "initia-bard-latest" release whenever main changes. Installed copies update themselves from that release.
+# Build numbers continue from the old private repository (its last was 20), hence the +100.
+name: Release
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build number
+        shell: bash
+        run: echo "BARD_BUILD=$((GITHUB_RUN_NUMBER + 100))" >> "$GITHUB_ENV"
+      - name: Build
+        shell: cmd
+        run: build.cmd
+      - name: Version info
+        shell: bash
+        run: |
+          sha=$(sha256sum InitiaBard.exe | cut -d' ' -f1)
+          size=$(stat -c %s InitiaBard.exe)
+          printf '{"version":"2.1.%s","build":%s,"size":%s,"sha256":"%s","commit":"%s"}\n' "$BARD_BUILD" "$BARD_BUILD" "$size" "$sha" "${GITHUB_SHA::7}" > version.json
+          cat version.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: InitiaBard
+          path: |
+            InitiaBard.exe
+            version.json
+      - name: Publish release
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete initia-bard-latest --yes --cleanup-tag || true
+          gh release create initia-bard-latest InitiaBard.exe version.json \
+            --title "Initia Bard 2.1.$BARD_BUILD" --notes "Built from ${GITHUB_SHA::7}. Download InitiaBard.exe and run it. Installed copies update themselves within 6 hours." --latest
