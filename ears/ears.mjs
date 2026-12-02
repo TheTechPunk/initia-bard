@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { oggOpus, packetSamples } from "./ogg.mjs";
 import { Music } from "./music.mjs";
 
-export const VERSION = "1.1.0";
+export const VERSION = "1.2.0";
 const BASE = (process.env.INITIA_URL || "https://app.initia-ds.com").replace(/\/+$/, "");
 const KEY = process.env.INITIA_KEY || "";
 const DIR = process.env.EARS_DIR || join(process.env.LOCALAPPDATA || process.cwd(), "InitiaBard", "ears-data");
@@ -35,7 +35,8 @@ if (!KEY) { log("No Initia key (INITIA_KEY). Initia Bard starts the ears after p
 
 const S = { ws: null, adapter: null, server: null, conn: null, want: null, allow: new Set(), paused: false, clips: 0, failed: 0, state: "idle", backoff: 1000, bot: null };
 // Initia Bard reads "@bard {...}" lines on our output; it answers by writing the audio to our input.
-const music = new Music({ log, bard: (o) => process.stdout.write("@bard " + JSON.stringify(o) + "\n"), input: (() => { try { return process.stdin; } catch { return null; } })(), stateFile: join(DIR, "audio.json"), onChange: () => report() });
+const music = new Music({ log, bard: (o) => process.stdout.write("@bard " + JSON.stringify(o) + "\n"), input: (() => { try { return process.stdin; } catch { return null; } })(), stateFile: join(DIR, "audio.json"), onChange: () => report(), toInitia: (o) => toInitia(o) });
+setInterval(() => music.checkTray(), 2000);
 
 /* ---------------- the link to Initia ---------------- */
 function connect() {
