@@ -8,13 +8,17 @@
 //      Lore is a member of the call. Only people Initia lists as opted in are kept; everyone else is dropped here.
 //   4. Each burst of speech becomes a short .ogg clip, uploaded to /bard/ears/clip. Initia stores it in private
 //      storage and transcribes it. A clip that can't be uploaded waits in a spool folder and is retried.
+//   5. Lore's music (music.mjs): when the Director turns it on, Initia Bard records the PC's virtual audio device
+//      (where Pocket Bard plays) into this program's input, and Lore plays it into the same voice channel. Discord
+//      never sends a bot its own audio, so the music can't reach the transcript; Lore's own id is dropped anyway.
 import { joinVoiceChannel, EndBehaviorType, VoiceConnectionStatus } from "@discordjs/voice";
 import WebSocket from "ws";
 import { mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { oggOpus, packetSamples } from "./ogg.mjs";
+import { Music } from "./music.mjs";
 
-export const VERSION = "1.0.1";
+export const VERSION = "1.1.0";
 const BASE = (process.env.INITIA_URL || "https://app.initia-ds.com").replace(/\/+$/, "");
 const KEY = process.env.INITIA_KEY || "";
 const DIR = process.env.EARS_DIR || join(process.env.LOCALAPPDATA || process.cwd(), "InitiaBard", "ears-data");
@@ -29,7 +33,9 @@ const log = (...a) => {
 };
 if (!KEY) { log("No Initia key (INITIA_KEY). Initia Bard starts the ears after pairing."); process.exit(2); }
 
-const S = { ws: null, adapter: null, server: null, conn: null, want: null, allow: new Set(), paused: false, clips: 0, failed: 0, state: "idle", backoff: 1000 };
+const S = { ws: null, adapter: null, server: null, conn: null, want: null, allow: new Set(), paused: false, clips: 0, failed: 0, state: "idle", backoff: 1000, bot: null };
+// Initia Bard reads "@bard {...}" lines on our output; it answers by writing the audio to our input.
+const music = new Music({ log, bard: (o) => process.stdout.write("@bard " + JSON.stringify(o) + "\n"), input: (() => { try { return process.stdin; } catch { return null; } })(), stateFile: join(DIR, "audio.json"), onChange: () => report() });
 
 /* ---------------- the link to Initia ---------------- */
 function connect() {
@@ -43,7 +49,7 @@ function connect() {
   ws.on("unexpected-response", (_req, res) => { log(`Initia refused the link (${res.statusCode})${res.statusCode === 401 ? ": pair Initia Bard again" : ""}`); });
 }
 const toInitia = (obj) => { try { if (S.ws?.readyState === WebSocket.OPEN) { S.ws.send(JSON.stringify(obj)); return true; } } catch {} return false; };
-function report() { toInitia({ t: "state", state: S.state, clips: S.clips, failed: S.failed, spooled: spooled().length, version: VERSION }); }
+function report() { toInitia({ t: "state", state: S.state, clips: S.clips, failed: S.failed, spooled: spooled().length, version: VERSION, music: music.status() }); }
 setInterval(report, 15_000);
 
 function onInitia(m) {
@@ -60,17 +66,21 @@ function onInitia(m) {
   if (m.t === "vserver") { log(`Voice server: ${m.d?.endpoint ? "endpoint received" : "no endpoint"}`); S.server = m.d; return S.adapter?.onVoiceServerUpdate(m.d); }
   if (m.t === "allow") { S.allow = new Set((m.ids || []).map(String)); log(`Opted in: ${S.allow.size}`); return; }
   if (m.t === "pause") { S.paused = !!m.on; log(S.paused ? "Paused (off the record)" : "Listening again"); return; }
+  if (m.t === "music") { music.set(m); return report(); }
 }
 
 /* ---------------- the voice channel ---------------- */
 function join_(m) {
   S.allow = new Set((m.allow || []).map(String)); S.paused = !!m.paused;
+  if (m.bot) S.bot = String(m.bot);
+  if (m.music) music.set(m.music);
   if (S.conn && S.want?.channelId === m.channelId && S.want?.session === m.session && S.state === "ready") { log("Already in the channel"); return report(); }
   if (S.conn) { try { S.conn.destroy(); } catch {} S.conn = null; }
   S.want = { guildId: m.guildId, channelId: m.channelId, session: m.session }; S.server = null;
   log(`Joining channel ${m.channelId} for session ${m.session} (${S.allow.size} people may be recorded)`);
   const conn = joinVoiceChannel({
-    guildId: m.guildId, channelId: m.channelId, selfDeaf: false, selfMute: true, daveEncryption: true,
+    // Not self-muted: Lore may play music (he only "speaks" while music plays).
+    guildId: m.guildId, channelId: m.channelId, selfDeaf: false, selfMute: false, daveEncryption: true,
     adapterCreator: (methods) => {
       S.adapter = methods;
       return { sendPayload: (payload) => toInitia({ t: "gw", d: payload }), destroy: () => { if (S.adapter === methods) S.adapter = null; } };
@@ -79,19 +89,22 @@ function join_(m) {
   S.conn = conn;
   conn.on("stateChange", (a, b) => {
     if (S.conn !== conn) return;
-    S.state = b.status; log(`Voice: ${a.status} -> ${b.status}`); report();
+    S.state = b.status; log(`Voice: ${a.status} -> ${b.status}`);
+    if (b.status === VoiceConnectionStatus.Ready) music.attach(conn); else if (b.status === VoiceConnectionStatus.Destroyed) music.detach();
+    report();
     if (b.status === VoiceConnectionStatus.Disconnected && S.want) setTimeout(() => { if (S.conn === conn && conn.state.status === VoiceConnectionStatus.Disconnected) { log("Rejoining"); try { conn.rejoin(); } catch (e) { log("Rejoin failed:", e.message); } } }, 2000);
   });
   conn.on("error", (e) => log("Voice error:", e.message));
   // Never got past signalling (no voice pass from Discord): say so and ask again.
   setTimeout(() => { if (S.conn === conn && conn.state.status === VoiceConnectionStatus.Signalling) { log("Still signalling after 20 s; asking Discord again"); try { conn.rejoin(); } catch (e) { log("Rejoin failed:", e.message); } } }, 20_000);
   conn.on("debug", (d) => { if (/dave|decrypt|transition/i.test(d)) log("Voice debug:", d); });
-  conn.receiver.speaking.on("start", (userId) => { heard(userId); listen(conn, userId); });
+  conn.receiver.speaking.on("start", (userId) => { if (String(userId) === S.bot) return; music.voice(true); heard(userId); listen(conn, userId); });
+  conn.receiver.speaking.on("end", (userId) => { if (String(userId) !== S.bot) music.voice(conn.receiver.speaking.users.size > 0); });
 }
 
 function leave(why) {
   log(`Leaving the channel (${why})`);
-  S.want = null;
+  S.want = null; music.detach();
   if (S.conn) { try { S.conn.destroy(); } catch {} S.conn = null; }
   S.state = "idle"; report();
 }
@@ -107,7 +120,7 @@ function heard(userId) {
 
 // One burst of speech from one person -> one clip. Long speeches are cut every 30 seconds.
 function listen(conn, userId) {
-  if (S.paused || !S.want || !S.allow.has(String(userId))) return;
+  if (S.paused || !S.want || !S.allow.has(String(userId)) || String(userId) === S.bot) return;
   if (conn.receiver.subscriptions.has(userId)) return;
   const session = S.want.session;
   const stream = conn.receiver.subscribe(userId, { end: { behavior: EndBehaviorType.AfterSilence, duration: SILENCE_MS } });

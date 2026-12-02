@@ -105,3 +105,13 @@ sends each burst of speech to Initia as a short clip. Only people who opted in (
 - Clips that can't be uploaded wait in `%LOCALAPPDATA%\InitiaBard\ears-data\spool` and are retried every 30 seconds.
 - Its log: tray menu › **Open Lore's ears log**.
 - Source: [`ears/`](ears) (Node, `@discordjs/voice` with Discord's end-to-end voice encryption).
+
+### Lore's music in the voice channel
+
+Lore can play Pocket Bard into the voice channel himself, so no Kenku FM or second bot. Point Pocket Bard's output at
+a virtual audio cable (for example VB-Audio's "CABLE Input"); Initia Bard records the other end ("CABLE Output") with
+plain Windows waveIn ([`Audio.cs`](Audio.cs)) and pipes it to the ears, which play it on the same voice connection
+they record on. Turn it on, set the volume and pick the device on Initia's **Lore › Listening** page.
+- It ducks under voices: while anyone talks, the music drops to about half and comes back after they stop.
+- Lore never hears his own music: Discord doesn't send a bot its own audio, and the ears drop Lore's id anyway.
+- Lore needs **Speak** in the voice channel.
