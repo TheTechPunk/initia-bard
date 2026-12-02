@@ -155,6 +155,12 @@ public static class PocketBard {
       if (!On(Key("radio button|" + state))) Press(Key("radio button|" + state), "the " + state + " button", hwnd, () => On(Key("radio button|" + state)));
     }
     if (!string.IsNullOrEmpty(variation) || ambience != null) LastNote = SetSound(hwnd, variation, ambience);
+    else if (!string.IsNullOrEmpty(scene) || !string.IsNullOrEmpty(state)) {
+      // A cue means "play this": a paused scene starts (Pocket Bard keeps a tile paused if it was paused before).
+      if (!SceneView()) { var bar = NowPlayingBar(); if (bar != null) Press(bar, "the now-playing bar", hwnd, SceneView); }
+      var play = Key("push button|Play");
+      if (play != null) Press(play, "Play", hwnd, () => Key("push button|Pause") != null);
+    }
     return Read(hwnd);
   }
 
