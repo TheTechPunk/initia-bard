@@ -34,11 +34,12 @@ test("Music asks Initia Bard to record only while on and in the channel, and duc
   const asks = [];
   const m = new Music({ bard: (o) => asks.push(o) });
   m.set({ on: true, volume: 80, device: "CABLE Output" });
-  assert.deepEqual(asks, []); // not in a channel yet
+  assert.deepEqual(asks.filter((a) => a.music === "start"), []); // not in a channel yet
+  assert.deepEqual(asks, [{ music: "device", device: "CABLE Output", at: 0 }]); // the pick is saved by Initia Bard
   const fakePlayer = { play() {}, stop() {}, on() {} };
   m.player = fakePlayer;
   m.attach({ subscribe() {} });
-  assert.deepEqual(asks, [{ music: "start", device: "CABLE Output" }]);
+  assert.deepEqual(asks.at(-1), { music: "start", device: "CABLE Output", at: 0 });
   assert.ok(Math.abs(m.target() - 0.64) < 1e-9);
   m.voice(true);
   assert.ok(m.target() < 0.64 * 0.5);
@@ -63,4 +64,31 @@ test("live PCM turns into Opus packets Discord can take (opusscript encoder)", a
   assert.ok(packets.length >= 5, `got ${packets.length} packets`);
   assert.ok(packets.every((p) => Buffer.isBuffer(p) && p.length > 0 && p.length < 1500));
   s.destroy();
+});
+
+test("device sync: Initia's pick goes to Initia Bard; a newer tray pick wins and goes to Initia once it's connected", async () => {
+  const { writeFileSync, mkdtempSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const file = join(mkdtempSync(join(tmpdir(), "music-")), "audio.json");
+  writeFileSync(file, JSON.stringify({ devices: ["CABLE Output (VB-Audio Virtual", "Voicemeeter Out B1"], chosen: "", chosenAt: 0 }));
+  const asks = [], sent = []; let online = false;
+  const m = new Music({ bard: (o) => asks.push(o), stateFile: file, toInitia: (o) => (online ? (sent.push(o), true) : false) });
+  m.set({ device: "CABLE Output (VB-Audio Virtual", deviceAt: 1000 });
+  assert.deepEqual(asks.at(-1), { music: "device", device: "CABLE Output (VB-Audio Virtual", at: 1000 });
+  // Picked in the tray later.
+  writeFileSync(file, JSON.stringify({ devices: [], chosen: "Voicemeeter Out B1", chosenAt: 2000 }));
+  m.checkTray();
+  assert.equal(m.cfg.device, "Voicemeeter Out B1");
+  assert.equal(sent.length, 0); // Initia not connected yet: kept
+  online = true; m.checkTray();
+  assert.deepEqual(sent, [{ t: "musicDevice", device: "Voicemeeter Out B1", at: 2000 }]);
+  // An older choice from Initia (sent before it heard about the tray pick) doesn't undo it.
+  m.set({ device: "CABLE Output (VB-Audio Virtual", deviceAt: 1000 });
+  assert.equal(m.cfg.device, "Voicemeeter Out B1");
+  // A newer one from Initia does.
+  m.set({ device: "", deviceAt: 3000 });
+  assert.equal(m.cfg.device, "");
+  assert.equal(m.status().chosen, "Voicemeeter Out B1");
+  clearInterval(m.timer);
 });

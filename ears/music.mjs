@@ -4,6 +4,9 @@
 //   - Initia sends { t: "music", on, volume (0-100), device, duck }; the Director sets them on the Lore page.
 //   - Live audio can't be buffered forever: at most MAX_QUEUE_MS waits here, older audio is dropped, so a clock drift
 //     between the sound card and Discord never builds up delay.
+//   - The device can be picked in Initia (Lore > Listening) or in Initia Bard's tray menu; the newest pick wins.
+//     Initia's pick goes to Initia Bard ({music:"device", at}); a tray pick shows up in audio.json (chosen, chosenAt)
+//     and goes to Initia ({t:"musicDevice", at}). Both sides keep it, so it survives restarts and updates.
 //   - "Duck": while anyone at the table talks, the music drops to DUCK of its level, and comes back after they stop.
 import { Readable } from "node:stream";
 import { readFileSync } from "node:fs";
@@ -38,9 +41,10 @@ export class LivePcm extends Readable {
 }
 
 export class Music {
-  constructor({ log = () => {}, bard = () => {}, input = null, stateFile = null, onChange = () => {} } = {}) {
-    Object.assign(this, { log, bard, stateFile, onChange });
+  constructor({ log = () => {}, bard = () => {}, input = null, stateFile = null, onChange = () => {}, toInitia = () => false } = {}) {
+    Object.assign(this, { log, bard, stateFile, onChange, toInitia });
     this.cfg = { on: false, volume: 50, device: "", duck: true };
+    this.deviceAt = 0; this.trayAt = 0; this.trayPending = null;
     this.conn = null; this.player = null; this.src = null; this.resource = null; this.active = false;
     this.talking = false; this.gain = 0; this.lastPlayer = "idle";
     input?.on("data", (c) => { if (this.active && this.src) this.src.feed(c); });
@@ -52,11 +56,18 @@ export class Music {
     const prev = { ...this.cfg };
     if (m.on != null) this.cfg.on = !!m.on;
     if (m.volume != null && Number.isFinite(Number(m.volume))) this.cfg.volume = Math.max(0, Math.min(100, Number(m.volume)));
-    if (m.device != null) this.cfg.device = String(m.device).slice(0, 120);
+    if (m.device != null) {
+      const at = Number(m.deviceAt) || 0;
+      // Older than a tray pick we already have: keep the tray's (Initia is being told).
+      if (at >= this.deviceAt) {
+        this.cfg.device = String(m.device).slice(0, 120); this.deviceAt = at;
+        if (prev.device !== this.cfg.device || at) this.bard({ music: "device", device: this.cfg.device, at });
+      }
+    }
     if (m.duck != null) this.cfg.duck = !!m.duck;
     if (prev.on !== this.cfg.on) this.log(this.cfg.on ? `Music on (volume ${this.cfg.volume})` : "Music off");
     // A different device: record the new one.
-    if (this.active && prev.device !== this.cfg.device) { this.bard({ music: "start", device: this.cfg.device }); this.later(); }
+    if (this.active && prev.device !== this.cfg.device) { this.bard({ music: "start", device: this.cfg.device, at: this.deviceAt }); this.later(); }
     this.apply();
   }
 
@@ -81,7 +92,7 @@ export class Music {
       this.resource = createAudioResource(this.src, { inputType: StreamType.Raw, inlineVolume: true });
       this.gain = 0; this.resource.volume?.setVolume(0); // fade in
       this.player.play(this.resource);
-      this.bard({ music: "start", device: this.cfg.device });
+      this.bard({ music: "start", device: this.cfg.device, at: this.deviceAt });
       this.log(`Music playing into the channel${this.cfg.device ? " from " + this.cfg.device : ""}`);
       this.later();
     } else if (!want && this.active) {
@@ -109,15 +120,32 @@ export class Music {
     this.resource.volume.setVolume(this.gain);
   }
 
+  // A device picked in Initia Bard's tray (audio.json chosenAt moved on): adopt it and tell Initia, until it's heard.
+  readAudio() {
+    if (!this.stateFile) return {};
+    try { return JSON.parse(readFileSync(this.stateFile, "utf8").replace(/^\uFEFF/, "")); } catch { return {}; }
+  }
+  checkTray(a = this.readAudio()) {
+    const at = Number(a.chosenAt) || 0;
+    if (at > this.trayAt) {
+      this.trayAt = at;
+      if (at > this.deviceAt) {
+        this.deviceAt = at; this.cfg.device = String(a.chosen || "").slice(0, 120);
+        this.trayPending = { t: "musicDevice", device: this.cfg.device, at };
+        this.log(`Music device picked in the tray: ${this.cfg.device || "automatic"}`);
+      }
+    }
+    if (this.trayPending && this.toInitia(this.trayPending)) { this.trayPending = null; this.onChange(); }
+  }
+
   // For Initia: settings, whether audio flows, and Initia Bard's device list (audio.json).
   status() {
-    let a = {};
-    if (this.stateFile) { try { a = JSON.parse(readFileSync(this.stateFile, "utf8").replace(/^﻿/, "")); } catch {} }
+    const a = this.readAudio();
     return {
       ...this.cfg,
       playing: this.active && this.lastPlayer === AudioPlayerStatus.Playing,
       player: this.active ? this.lastPlayer : "off",
-      using: a.using || null, devices: Array.isArray(a.devices) ? a.devices.slice(0, 40).map((d) => String(d).slice(0, 60)) : [],
+      deviceAt: this.deviceAt, chosen: a.chosen ?? null, using: a.using || null, devices: Array.isArray(a.devices) ? a.devices.slice(0, 40).map((d) => String(d).slice(0, 60)) : [],
       error: a.error || null, dropped: this.src?.dropped || 0,
     };
   }

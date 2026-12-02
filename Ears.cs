@@ -102,7 +102,9 @@ public static class Ears {
     try {
       var m = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(json);
       string music = Initia.S(m, "music");
-      if (music == "start") Audio.Start(Initia.S(m, "device"), p.StandardInput.BaseStream);
+      long at; long.TryParse(Initia.S(m, "at") ?? "0", out at);
+      if (music == "start") { Audio.Choose(Initia.S(m, "device"), false, at); Audio.Start(Audio.Chosen, p.StandardInput.BaseStream); }
+      else if (music == "device") Audio.Choose(Initia.S(m, "device"), false, at);
       else if (music == "stop") Audio.Stop();
       else if (music == "devices") Audio.WriteState(null);
     } catch (Exception e) { BardApp.Log("Lore's ears: bad request (" + e.Message + ")."); }

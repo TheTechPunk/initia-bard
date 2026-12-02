@@ -37,6 +37,42 @@ public static class Audio {
   static readonly object gate = new object();
   static Thread worker; static volatile bool running; static string using_, error; static Stream sink;
 
+  // The device choice is saved in its own file (music-device.json), so it survives restarts and updates and no other
+  // settings save can overwrite it. "" = automatic. ChosenAt changes only when it's picked in the tray menu, which is
+  // how the ears know to tell Initia (Lore > Listening shows the same choice).
+  static string ChoiceFile { get { return Path.Combine(Setup.Home, "music-device.json"); } }
+  static string chosen; static long chosenAt; static bool loaded;
+  public static string Chosen { get { Load(); return chosen ?? ""; } }
+  static void Load() {
+    if (loaded) return; loaded = true;
+    try {
+      if (!File.Exists(ChoiceFile)) return;
+      var d = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(ChoiceFile));
+      chosen = Initia.S(d, "device") ?? ""; long.TryParse(Initia.S(d, "at") ?? "0", out chosenAt);
+    } catch { }
+  }
+  // fromTray: picked in Initia Bard's menu (Initia gets told); otherwise it came from Initia.
+  // Newest choice wins, wherever it was made: `at` is when Initia's page set it (Unix ms).
+  public static void Choose(string device, bool fromTray, long at = 0) {
+    lock (gate) {
+      Load();
+      device = (device ?? "").Trim();
+      if (!fromTray && at < chosenAt) return; // picked in the tray after Initia's choice: the ears tell Initia instead
+      long when = fromTray ? (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds : at;
+      bool same = device == (chosen ?? "");
+      if (same && when == chosenAt) { WriteState(null); return; }
+      chosen = device; chosenAt = when;
+      try {
+        Directory.CreateDirectory(Setup.Home);
+        File.WriteAllText(ChoiceFile, new JavaScriptSerializer().Serialize(new Dictionary<string, object> { { "device", chosen }, { "at", chosenAt.ToString() } }), new UTF8Encoding(false));
+      } catch (Exception e) { BardApp.Log("Lore's music: couldn't save the device choice (" + e.Message + ")."); }
+      if (!same) BardApp.Log("Lore's music: device set to " + (chosen == "" ? "automatic" : "\"" + chosen + "\"") + (fromTray ? " (tray)." : " (Initia)."));
+      // Already playing: switch now.
+      if (running && sink != null && !same) Start(chosen, sink); else WriteState(null);
+    }
+  }
+  public static string InUse { get { return using_; } }
+
   // Recording devices, in Windows' order. Names are cut at 31 characters by waveIn ("CABLE Output (VB-Audio Virtual").
   public static List<string> Devices() {
     var list = new List<string>();
@@ -66,6 +102,7 @@ public static class Audio {
   public static void Start(string device, Stream to) {
     lock (gate) {
       Stop();
+      if (string.IsNullOrEmpty(device)) device = Chosen;
       var devs = Devices();
       int id = Pick(devs, device);
       if (id < 0) { error = string.IsNullOrEmpty(device) ? "No virtual audio device found: pick the one Pocket Bard plays into" : "No recording device called \"" + device + "\""; using_ = null; WriteState(devs); BardApp.Log("Lore's music: " + error + "."); return; }
@@ -140,7 +177,7 @@ public static class Audio {
   public static void WriteState(List<string> devs) {
     try {
       Directory.CreateDirectory(Ears.DataDir);
-      var o = new Dictionary<string, object> { { "devices", devs ?? Devices() }, { "using", using_ }, { "error", error }, { "at", DateTime.UtcNow.ToString("o") } };
+      var o = new Dictionary<string, object> { { "devices", devs ?? Devices() }, { "using", using_ }, { "error", error }, { "chosen", Chosen }, { "chosenAt", chosenAt }, { "at", DateTime.UtcNow.ToString("o") } };
       File.WriteAllText(StateFile, new JavaScriptSerializer().Serialize(o), new UTF8Encoding(false));
     } catch { }
   }

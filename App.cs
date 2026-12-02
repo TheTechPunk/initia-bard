@@ -70,6 +70,11 @@ class BardApp : ApplicationContext {
     menu.Items.Add(updateItem);
     menu.Items.Add("Open log", null, delegate { try { Process.Start("notepad.exe", "\"" + Setup.LogFile + "\""); } catch { } });
     menu.Items.Add(new ToolStripSeparator());
+    // Lore's music: which recording device (the virtual cable Pocket Bard plays into) Lore streams to the voice channel.
+    var musicItem = new ToolStripMenuItem("Lore's music device");
+    musicItem.DropDownItems.Add("(loading)");
+    musicItem.DropDownOpening += delegate { FillMusicMenu(musicItem); };
+    menu.Items.Add(musicItem);
     menu.Items.Add("Open Lore's ears log (table recording)", null, delegate { try { Process.Start("notepad.exe", "\"" + Ears.LogFile + "\""); } catch { } });
     menu.Items.Add(new ToolStripSeparator());
     menu.Items.Add("Quit", null, delegate { tray.Visible = false; timer.Stop(); Ears.Stop(); ExitThread(); });
@@ -85,6 +90,25 @@ class BardApp : ApplicationContext {
     updateTimer.Tick += async delegate { updateTimer.Interval = 6 * 3600 * 1000; await CheckUpdate(false); if (initia != null) await Ears.Ensure(settings.url, Setup.Unprotect(settings.deviceKey)); };
     if (justUpdated) { Log("Updated to " + Initia.Version + "."); tray.ShowBalloonTip(4000, "Initia Bard", "Updated to " + Initia.Version + ".", ToolTipIcon.Info); }
     if (forceSetup || !Ready()) OpenSetup(); else Begin();
+  }
+
+  static void FillMusicMenu(ToolStripMenuItem parent) {
+    parent.DropDownItems.Clear();
+    string chosen = Audio.Chosen, inUse = Audio.InUse;
+    List<string> devs; try { devs = Audio.Devices(); } catch { devs = new List<string>(); }
+    var auto = new ToolStripMenuItem("Automatic (first virtual cable)") { Checked = chosen == "" };
+    auto.Click += delegate { Audio.Choose("", true); };
+    parent.DropDownItems.Add(auto);
+    parent.DropDownItems.Add(new ToolStripSeparator());
+    foreach (var d in devs) {
+      string name = d;
+      var it = new ToolStripMenuItem(name + (name == inUse ? "   (playing)" : "")) { Checked = chosen != "" && Audio.Pick(new List<string> { name }, chosen) == 0 };
+      it.Click += delegate { Audio.Choose(name, true); };
+      parent.DropDownItems.Add(it);
+    }
+    if (devs.Count == 0) parent.DropDownItems.Add(new ToolStripMenuItem("No recording devices found") { Enabled = false });
+    if (chosen != "" && !devs.Any(d => Audio.Pick(new List<string> { d }, chosen) == 0))
+      parent.DropDownItems.Add(new ToolStripMenuItem("Saved: " + chosen + " (not plugged in)") { Checked = true, Enabled = false });
   }
 
   bool Ready() { return Setup.Unprotect(settings.deviceKey) != null && Setup.BridgeDllFolder(settings) != null; }
