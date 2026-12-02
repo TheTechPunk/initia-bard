@@ -64,6 +64,9 @@ function onInitia(m) {
   if (m.t === "vstate") {
     log(`Voice state: channel ${m.d?.channel_id || "none"}`);
     S.adapter?.onVoiceStateUpdate(m.d);
+    // Out of the channel (left, kicked, or Initia cleaning up before a rejoin): not "ready" any more, so the next
+    // join from Initia really joins instead of answering "Already in the channel".
+    if (!m.d?.channel_id && S.state === "ready") { S.state = "out"; report(); }
     if (m.d?.channel_id && S.server && S.conn?.state.status === VoiceConnectionStatus.Signalling) S.adapter?.onVoiceServerUpdate(S.server);
     return;
   }
@@ -101,7 +104,7 @@ function join_(m) {
   S.allow = new Set((m.allow || []).map(String)); S.paused = !!m.paused;
   if (m.botId || m.bot) S.bot = String(m.botId || m.bot);
   if (m.music) music.set(m.music);
-  if (S.conn && S.want?.channelId === m.channelId && S.want?.session === m.session && S.state === "ready") { log("Already in the channel"); return report(); }
+  if (S.conn && S.want?.channelId === m.channelId && S.want?.session === m.session && S.state === "ready" && S.conn.state.status === VoiceConnectionStatus.Ready) { log("Already in the channel"); return report(); }
   if (S.conn) { try { S.conn.destroy(); } catch {} S.conn = null; }
   S.want = { guildId: m.guildId, channelId: m.channelId, session: m.session }; S.server = null;
   log(`Joining channel ${m.channelId} for session ${m.session} (${S.allow.size} people may be recorded)`);
@@ -116,7 +119,10 @@ function join_(m) {
   S.conn = conn;
   conn.on("stateChange", (a, b) => {
     if (S.conn !== conn) return;
-    S.state = b.status; log(`Voice: ${a.status} -> ${b.status}`);
+    S.state = b.status;
+    // Subscribing the music player sets the state again (ready -> ready): only real changes count, or attach() loops.
+    if (a.status === b.status) return;
+    log(`Voice: ${a.status} -> ${b.status}`);
     if (b.status === VoiceConnectionStatus.Ready) music.attach(conn); else if (b.status === VoiceConnectionStatus.Destroyed) music.detach();
     report();
     if (b.status === VoiceConnectionStatus.Disconnected && S.want) setTimeout(() => { if (S.conn === conn && conn.state.status === VoiceConnectionStatus.Disconnected) { log("Rejoining"); try { conn.rejoin(); } catch (e) { log("Rejoin failed:", e.message); } } }, 2000);

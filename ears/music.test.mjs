@@ -92,3 +92,11 @@ test("device sync: Initia's pick goes to Initia Bard; a newer tray pick wins and
   assert.equal(m.status().chosen, "Voicemeeter Out B1");
   clearInterval(m.timer);
 });
+
+test("attach subscribes once: a second ready (from subscribing) doesn't subscribe again", async () => {
+  const m = new Music({ log: () => {}, bard: () => {} });
+  m.player = { play() {}, stop() {}, on() {} };
+  let subs = 0; const conn = { state: { status: "ready" }, subscribe(p) { subs++; this.state = { ...this.state, subscription: { player: p } }; } };
+  m.attach(conn); m.attach(conn);
+  assert.equal(subs, 1);
+});
