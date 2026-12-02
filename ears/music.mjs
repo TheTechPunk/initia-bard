@@ -79,7 +79,8 @@ export class Music {
       this.player.on("error", (e) => this.log("Music error:", e.message));
       this.player.on("stateChange", (a, b) => { if (a.status !== b.status) { this.lastPlayer = b.status; this.onChange(); } });
     }
-    conn.subscribe(this.player);
+    // Already playing into this connection: subscribing again would set its state again (and loop).
+    if (conn.state?.subscription?.player !== this.player) conn.subscribe(this.player);
     this.apply();
   }
   detach() { this.conn = null; this.apply(); }
