@@ -105,8 +105,24 @@ public static class PocketBard {
     throw new Exception("Pocket Bard did not respond to " + what);
   }
 
-  // Switch scene and/or music state. Throws with a readable reason on failure.
-  public static PbNow Switch(string scene, string state) {
+  // The library list is windowed: a tile below the fold isn't in the tree. Tick one filter chip at a time until
+  // the tile shows, then click it with that chip still on and untick the chip afterwards (the caller does).
+  static string RevealTile(string scene, long hwnd) {
+    foreach (var chip in Chips()) {
+      try { ToggleChip(chip, hwnd); } catch { continue; }
+      if (Tiles().Any(t => t.Name == scene)) return chip;
+      ToggleChip(chip, hwnd);
+    }
+    return null;
+  }
+
+  // Switch scene and/or music state, and optionally the scene's Variation and its ambience levels.
+  // ambience: name -> level 0-3 (0 = off); listed rows are set, every other ambience row on screen is turned off.
+  // Throws with a readable reason on failure; returns a note about rows it couldn't reach (or null).
+  public static string LastNote;
+  public static PbNow Switch(string scene, string state) { return Switch(scene, state, null, null); }
+  public static PbNow Switch(string scene, string state, string variation, Dictionary<string, int> ambience) {
+    LastNote = null;
     long hwnd = Window();
     if (hwnd == 0) throw new Exception("Pocket Bard is not open");
     Walk(hwnd);
@@ -117,9 +133,18 @@ public static class PocketBard {
       var tab = Key("page tab|Scenes");
       if (tab != null && !tab.States.Contains("selected") && !Tiles().Any(t => t.Name == scene)) Press(tab, "the Scenes tab", hwnd, () => Tiles().Count > 0);
       var tile = Tiles().FirstOrDefault(t => t.Name == scene);
+      string chip = tile == null ? RevealTile(scene, hwnd) : null;
+      if (chip != null) tile = Tiles().FirstOrDefault(t => t.Name == scene);
       if (tile == null) throw new Exception("Scene '" + scene + "' isn't in Pocket Bard's library. Download it in Pocket Bard first.");
       Press(tile, "the '" + scene + "' tile", hwnd, () => { var b = NowPlayingBar(); return (b != null && b.Name == scene) || (SceneView() && SceneTitle() == scene); });
+      if (chip != null && !SceneView()) ToggleChip(chip, hwnd);
       if (!SceneView()) Press(NowPlayingBar(), "the now-playing bar", hwnd, () => SceneView() && SceneTitle() == scene);
+      if (chip != null) {
+        // The chip is still on in the library behind the scene page: go back, untick it, and come back.
+        Press(Key("push button|"), "the Back button", hwnd, () => !SceneView());
+        var c = Key("check box|" + chip); if (c != null) ToggleChip(chip, hwnd);
+        Press(NowPlayingBar(), "the now-playing bar", hwnd, () => SceneView() && SceneTitle() == scene);
+      }
     }
     if (!string.IsNullOrEmpty(state)) {
       if (!SceneView()) {
@@ -129,7 +154,54 @@ public static class PocketBard {
       }
       if (!On(Key("radio button|" + state))) Press(Key("radio button|" + state), "the " + state + " button", hwnd, () => On(Key("radio button|" + state)));
     }
+    if (!string.IsNullOrEmpty(variation) || ambience != null) LastNote = SetSound(hwnd, variation, ambience);
     return Read(hwnd);
+  }
+
+  // The scene page's sound bed (Variation) and ambience rows. Ambience rows are labels with three radio children
+  // named I, II, III right after them (value 1 = that level is on; clicking the active level turns it off).
+  // Rows below the window's edge aren't in the tree: those are skipped and named in the returned note.
+  static string SetSound(long hwnd, string variation, Dictionary<string, int> ambience) {
+    if (!SceneView()) {
+      var bar = NowPlayingBar();
+      if (bar == null) throw new Exception("No scene is open in Pocket Bard, so there's no ambience to set");
+      Press(bar, "the now-playing bar", hwnd, SceneView);
+    }
+    // A paused scene greys its ambience controls out: press Play first.
+    var play = Key("push button|Play");
+    if (play != null) Press(play, "Play", hwnd, () => Key("push button|Pause") != null);
+    var sub = Find(n => n.Role == "page tab" && n.Name == "Ambiences");
+    if (sub != null && !sub.States.Contains("selected")) Press(sub, "the Ambiences tab", hwnd, () => { var t = Find(n => n.Role == "page tab" && n.Name == "Ambiences"); return t != null && t.States.Contains("selected"); });
+    var notes = new List<string>();
+    if (!string.IsNullOrEmpty(variation)) {
+      var combo = Key("combo box|Variation");
+      if (combo == null) notes.Add("this scene has no variations");
+      else {
+        Press(combo, "the Variation menu", hwnd, () => Find(n => n.Role == "label" && n.Name == variation && n.Has("click")) != null);
+        var item = Find(n => n.Role == "label" && n.Name == variation && n.Has("click"));
+        Press(item, "the '" + variation + "' variation", hwnd, () => Find(n => n.Role == "label" && n.Name == variation && n.Has("click")) == null);
+      }
+    }
+    if (ambience != null) {
+      var all = PbBridge.Nodes; var seen = new List<string>();
+      var rows = new List<int>();
+      for (int i = 0; i + 3 < all.Count; i++)
+        if (all[i].Role == "label" && all[i].Children == 3 && all[i + 1].Role == "radio button" && all[i + 1].Name == "I") rows.Add(i);
+      foreach (var r in rows) {
+        string name = all[r].Name; seen.Add(name);
+        int want; if (!ambience.TryGetValue(name, out want)) want = 0;
+        int have = 0; for (int k = 1; k <= 3; k++) if (On(all[r + k])) have = k;
+        if (want == have) continue;
+        int idx = want == 0 ? r + have : r + want;   // click the active level to turn it off, or the wanted level
+        string label = name + " " + (want == 0 ? "off" : new[] { "", "I", "II", "III" }[want]);
+        if (!PbBridge.Click(all[idx].Index)) { notes.Add("refused: " + label); continue; }
+        PbBridge.Pump(300);
+      }
+      Walk(hwnd);
+      var missing = ambience.Where(a => a.Value > 0 && !seen.Contains(a.Key)).Select(a => a.Key).ToList();
+      if (missing.Count > 0) notes.Add("not on screen (make Pocket Bard's window taller): " + string.Join(", ", missing));
+    }
+    return notes.Count > 0 ? string.Join("; ", notes) : null;
   }
 
   /* ---------------- catalog: tabs and filter chips only, never a tile or row, so nothing plays ----------------

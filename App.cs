@@ -121,6 +121,7 @@ class BardApp : ApplicationContext {
       failures = 0; warnedOffline = false;
       if (pendingCatalog != null) { var c = pendingCatalog; pendingCatalog = null; await SendCatalog(c); }
       else if (r.ContainsKey("needCatalog") && Equals(r["needCatalog"], true) && !catalogAsked) { catalogAsked = true; OfferSavedCatalog(); }
+      await SendSounds(r.ContainsKey("needSounds") && Equals(r["needSounds"], true));
       var cue = r.ContainsKey("cue") ? r["cue"] as Dictionary<string, object> : null;
       if (cue != null) await RunCue(cue);
       var pic = r.ContainsKey("portrait") ? r["portrait"] as Dictionary<string, object> : null;
@@ -140,14 +141,19 @@ class BardApp : ApplicationContext {
   }
 
   async Task RunCue(Dictionary<string, object> cue) {
-    string scene = Initia.S(cue, "scene"), state = Initia.S(cue, "state"), src = Initia.S(cue, "source");
-    Log("Cue " + Initia.S(cue, "id") + " from " + src + ": scene=" + scene + " state=" + state);
+    string scene = Initia.S(cue, "scene"), state = Initia.S(cue, "state"), src = Initia.S(cue, "source"), variation = Initia.S(cue, "variation");
+    // ambience: { "Location": 2, "Rain": 1, ... } (levels 0-3); absent = leave the ambience alone.
+    Dictionary<string, int> amb = null;
+    var ad = cue.ContainsKey("ambience") ? cue["ambience"] as Dictionary<string, object> : null;
+    if (ad != null) { amb = new Dictionary<string, int>(); foreach (var kv in ad) { int lv; if (int.TryParse(Convert.ToString(kv.Value), out lv)) amb[kv.Key] = Math.Max(0, Math.Min(3, lv)); } }
+    Log("Cue " + Initia.S(cue, "id") + " from " + src + ": scene=" + scene + " state=" + state + (variation != null ? " variation=" + variation : "") + (amb != null ? " ambience=" + string.Join(",", amb.Select(kv => kv.Key + ":" + kv.Value)) : ""));
     var done = Initia.D("id", cue["id"]);
     try {
       var sw = Stopwatch.StartNew();
-      now = PocketBard.Switch(scene, state); lastRead = DateTime.Now;
-      Log("  done in " + sw.ElapsedMilliseconds + " ms: now " + now.scene + " / " + now.state);
+      now = PocketBard.Switch(scene, state, variation, amb); lastRead = DateTime.Now;
+      Log("  done in " + sw.ElapsedMilliseconds + " ms: now " + now.scene + " / " + now.state + (PocketBard.LastNote != null ? " (" + PocketBard.LastNote + ")" : ""));
       done["ok"] = true; done["now"] = now.ToJson();
+      if (PocketBard.LastNote != null) done["note"] = PocketBard.LastNote;
     } catch (Exception e) {
       Log("  failed: " + e.Message);
       Reports.Add("pb-switch-failed", e, new Dictionary<string, string> { { "scene", scene }, { "state", state }, { "source", src }, { "pb_scene", now != null ? now.scene : null }, { "pb_running", now != null ? now.running.ToString() : null } });
@@ -290,6 +296,27 @@ class BardApp : ApplicationContext {
     } catch (Exception e) { Log("Saved catalog unreadable: " + e.Message); }
     Log("Initia has no library scan and none is saved here.");
     tray.ShowBalloonTip(8000, "Initia Bard", "Initia doesn't have your full Pocket Bard library yet. Right-click this icon and choose Re-scan Pocket Bard library (about 5 minutes, nothing plays).", ToolTipIcon.Info);
+  }
+
+  // The per-scene sound catalogue (ambience rows under Environment/Mood/Action, variations, one-shots) lives in
+  // pb-sounds.json in this app's folder. It goes to Initia whenever the file changes, or when Initia has none.
+  bool soundsAsked;
+  async Task SendSounds(bool initiaHasNone) {
+    var file = Path.Combine(Setup.Home, "pb-sounds.json");
+    var mark = Path.Combine(Setup.Home, "pb-sounds.sent");
+    if (!File.Exists(file)) return;
+    string stamp = File.GetLastWriteTimeUtc(file).Ticks.ToString();
+    string sent = null;
+    try { if (File.Exists(mark)) sent = File.ReadAllText(mark).Trim(); } catch { }
+    bool force = initiaHasNone && !soundsAsked;
+    if (initiaHasNone) soundsAsked = true;
+    if (sent == stamp && !force) return;
+    try {
+      var c = new System.Web.Script.Serialization.JavaScriptSerializer { MaxJsonLength = 16 * 1024 * 1024 }.Deserialize<Dictionary<string, object>>(File.ReadAllText(file));
+      var r = await initia.Sounds(c);
+      File.WriteAllText(mark, stamp);
+      Log("Sound catalogue sent: " + Initia.S(r, "scenes") + " scenes.");
+    } catch (Exception e) { Log("Sound catalogue upload failed: " + e.Message); Reports.Add("sounds-upload-failed", e); File.WriteAllText(mark, stamp); }
   }
 
   static string Trim(string s, int n) { return s.Length <= n ? s : s.Substring(0, n - 1) + "…"; }

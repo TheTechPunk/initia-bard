@@ -55,6 +55,7 @@ public class Initia {
   public Task<Dictionary<string, object>> Done(Dictionary<string, object> body) { body["version"] = Version; return SendAsync("POST", "/bard/done", body); }
   public Task<Dictionary<string, object>> Errors(List<Dictionary<string, object>> reports) { return SendAsync("POST", "/bard/errors", D("version", Version, "reports", reports)); }
   public Task<Dictionary<string, object>> PortraitDone(Dictionary<string, object> body) { body["version"] = Version; return SendAsync("POST", "/bard/portrait/done", body); }
+  public Task<Dictionary<string, object>> Sounds(Dictionary<string, object> body) { body["version"] = Version; return SendAsync("POST", "/bard/sounds", body); }
   public Task<Dictionary<string, object>> Catalog(Dictionary<string, object> body) { return SendAsync("POST", "/bard/catalog", body); }
 
   public Task<Dictionary<string, object>> UpdateInfo() { return SendAsync("GET", "/bard/update", null); }
