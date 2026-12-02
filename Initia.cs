@@ -62,6 +62,9 @@ public class Initia {
   public Task DownloadUpdate(string file) { return Download("/bard/update/exe", file, "a program file"); }
   // A portrait the Director chose in Lore (Initia's src/portraits.js).
   public Task DownloadPortrait(string path, string file) { return Download(path, file, "an image"); }
+  // The Initia Codex mod's newest Main.lua (CodexMod.cs), and how installing it went.
+  public Task DownloadCodexMod(string file) { return Download("/bard/codex/mod", file, "the Codex mod"); }
+  public Task<Dictionary<string, object>> CodexModInstalled(Dictionary<string, object> body) { body["bard"] = Version; return SendAsync("POST", "/bard/codex/installed", body); }
 
   Task Download(string path, string file, string what) {
     return Task.Run(() => {

@@ -125,6 +125,8 @@ class BardApp : ApplicationContext {
       if (cue != null) await RunCue(cue);
       var pic = r.ContainsKey("portrait") ? r["portrait"] as Dictionary<string, object> : null;
       if (pic != null) await SavePortrait(pic);
+      var cmod = r.ContainsKey("codexMod") ? r["codexMod"] as Dictionary<string, object> : null;
+      if (cmod != null) await UpdateCodexMod(cmod);
       string what = now == null || !now.running ? "Pocket Bard closed" : (now.scene ?? "nothing playing") + (now.state != null ? " · " + now.state : "");
       SetIcon(hwnd == 0 ? "amber" : "green", "Initia Bard: connected · " + what);
       if (justUpdated) { justUpdated = false; Updater.Cleanup(); }
@@ -186,6 +188,21 @@ class BardApp : ApplicationContext {
       tray.ShowBalloonTip(5000, "Initia Bard", "Couldn't save the portrait: " + e.Message, ToolTipIcon.Warning);
     }
     try { await initia.PortraitDone(done); } catch (Exception e) { Log("Portrait report failed: " + e.Message); }
+  }
+
+  // A newer Initia Codex mod: put it in Codex's mod folder (CodexMod.cs). Codex reloads it and it checks itself in.
+  async Task UpdateCodexMod(Dictionary<string, object> job) {
+    var done = await CodexMod.Install(initia, job);
+    bool ok = Equals(done.ContainsKey("ok") ? done["ok"] : null, true);
+    string v = Initia.S(done, "version");
+    if (ok && done.ContainsKey("note")) Log("Codex mod: " + Initia.S(done, "note"));
+    else if (ok) { Log("Codex mod updated to " + v + " (" + Initia.S(done, "file") + ")"); tray.ShowBalloonTip(4000, "Initia Bard", "Codex mod updated to " + v + ". Codex reloads it in a moment.", ToolTipIcon.Info); }
+    else {
+      Log("Codex mod update failed: " + Initia.S(done, "error"));
+      Reports.Add("warn", "codex-mod-update-failed", Initia.S(done, "error"));
+      tray.ShowBalloonTip(5000, "Initia Bard", "Couldn't update the Codex mod: " + Initia.S(done, "error"), ToolTipIcon.Warning);
+    }
+    try { await initia.CodexModInstalled(done); } catch (Exception e) { Log("Codex mod report failed: " + e.Message); }
   }
 
   // Auto-update (Updater.cs). Downloads off the UI thread; swaps only between cues.
