@@ -1,4 +1,11 @@
-# Initia Bard
+# Lore Desktop
+
+**Names (Director, 2026-12-03).** The app is **Lore Desktop**: 2.0 is `Lore.exe` (.NET 8, release
+`lore-desktop-latest`); 1.0 is the original `InitiaBard.exe` (.NET Framework, release `initia-bard-latest`), kept as
+the fallback. **Initia Bard** is now the name of Lore's Pocket Bard music component ("Initia Bard, powered by
+Lore"). There is no automatic switch-over: run Lore.exe once and it brings 1.0's setup with it.
+
+## Initia Bard (the music component)
 
 A Windows tray app that plays [Initia](https://app.initia-ds.com)'s music cues in Pocket Bard: the cockpit's
 Music buttons, Lore's scene rotation, and anything Lore proposes that you Apply. It's only useful with an Initia

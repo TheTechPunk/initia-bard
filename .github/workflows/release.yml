@@ -248,6 +248,21 @@ jobs:
           $log = (Get-Content lore-face-demo.png.txt -ErrorAction SilentlyContinue)
           "::notice title=Lore face host::" + ($log -join ' | ')
           if (-not (Test-Path lore-face-demo.png)) { throw "no screenshot" }
+      - name: Render Lore Desktop's start-up splash
+        shell: powershell
+        run: |
+          $p = Start-Process .\Lore.exe -ArgumentList '--splash-demo',"$PWD\splash-demo" -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "splash demo timed out" }
+          if ($p.ExitCode -ne 0) { throw "splash demo exited $($p.ExitCode)" }
+          $n = (Get-ChildItem splash-demo\frame-*.png).Count
+          if ($n -lt 100) { throw "only $n splash frames" }
+          "::notice title=Lore splash::$n frames rendered"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lore-splash-frames
+          path: splash-demo/
+          if-no-files-found: ignore
       - name: Version info
         shell: bash
         run: |

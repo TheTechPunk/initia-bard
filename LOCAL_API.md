@@ -32,6 +32,7 @@ When on, Initia Bard writes `%LOCALAPPDATA%\InitiaBard\local-api.json`:
 | `{"t":"ears","talking":true}` | Lore's ears only: the Director started (`true`) or stopped (`false`, after 300 ms of quiet) talking, on whichever track Lore hears them (local mic or Discord). For the face, which holds its remarks while they talk. |
 | `{"t":"ears","heard":"switch to"}` | Lore's ears only (optional, for the face): the words heard so far in an open command window. |
 | `{"t":"ping"}` | Bard answers `{"t":"pong"}`. |
+| `{"t":"health"}` | Bard answers `{"t":"health", ...}`: the health document (see Health below). |
 
 ### Bard to client
 
@@ -81,6 +82,40 @@ Clients must ignore fields they don't know; later versions only add fields.
 | `combat.toggle` | Not in a fight: Combat music. In a fight: Victory music (Explore follows on its own, as when Codex ends a fight). It does not start or end initiative in Codex itself. |
 | `mark.tap` | Bookmark this minute of the session in Initia's LIVE notes, and open a 3 s note window on the ears. A mark that can't reach Initia waits on this PC and is sent later. |
 | `undo.last` | Undo Lore's last action (the same as Ctrl+Alt+Z). The ack has `"result":{"answer":"Undone: 5 damage to Bomb."}`. |
+
+## Health (Lore Desktop 2.0)
+
+Every module (`pb` Pocket Bard bridge, `ears` Lore's ears, `api` this API, `face` Lore's face, `mic` local mic)
+runs under a supervisor (`Supervisor.cs`): it checks each one every second, restarts a failing one after a back-off
+(2 s, 4 s, 8 s ... 60 s), and one failing never stops the others. Five failures in a row turn a module red; it keeps
+retrying every 60 s, and two healthy minutes forget the failures.
+
+- `GET http://127.0.0.1:<port>/health?token=<token>` (plain HTTP, no upgrade; same port and token as the websocket)
+  returns the health document as JSON. Without the right token: 401.
+- The same document is in `%LOCALAPPDATA%\InitiaBard\health.json` (rewritten on every change and once a minute) and at
+  the end of tray › Settings › Copy diagnostics.
+- Live stream: an `@health {...}` line goes into the live diagnostics (Initia `bard_diag`) on every change and once a
+  minute: `SELECT at, line FROM bard_diag WHERE line LIKE '@health %' ORDER BY id DESC LIMIT 20`.
+
+The document (no keys or tokens: errors are scrubbed of anything key-shaped):
+
+```json
+{ "v": 1, "app": "Lore Desktop", "version": "2.0.41", "build": 41, "runtime": "8.0.11", "os": "...", "is64": true,
+  "at": "2026-12-03T18:00:00Z", "startedAt": "...", "uptimeSec": 3600, "uiTickAgoMs": 400,
+  "overall": "green",            // worst of the modules that are on: red > amber > starting > green
+  "modules": [ { "name": "ears", "label": "Lore's ears (recorder)", "state": "amber",  // starting|green|amber|red|off
+                 "error": "not running (stopped (exit 1))", "note": null, "hint": "Check the internet ...",
+                 "restarts": 2, "fails": 2, "since": "...", "forSec": 3, "lastOk": "...", "nextRetrySec": 1,
+                 "lastStartMs": 40, "checks": 3600 } ],
+  "events": [ { "at": "...", "name": "ears", "from": "green", "to": "amber", "error": "...", "restarts": 1 } ],
+  "process": { "pid": 1234, "workingSetMB": 180, "privateMB": 150, "threads": 40, "handles": 900, "cpuSec": 12, "gcHeapMB": 20 },
+  "app_state": { "setUp": true, "online": true, "pollFailures": 0, "lastProblem": null, "pocketBard": { "running": true, "scene": "..." },
+                 "face": true, "deck": true, "apiClients": 2, "earsConnected": true, "earsState": "running", "micStatus": "off",
+                 "codexRunning": true, "cuesPaused": false, "installed": true, "bridgeStarted": true, "diagQueued": 0 } }
+```
+
+In code: `Supervisor.Snapshot()` (the modules list), `Supervisor.Health()` (the whole document), `Supervisor.Retry(name)`
+(try one again now), and `Supervisor.Changed += (name, state, error) => ...` (UI thread, on every state change).
 
 ## Initia side
 

@@ -18,13 +18,15 @@ static class Program {
     bool first;
     // Build check only (release.yml): shows Lore's face host on a test page, saves a screenshot, quits.
     if (args.Length >= 3 && args[0] == "--face-demo") { FaceDemo.Run(args[1], args[2]); return; }
+    // Build check only (release.yml): renders the start-up splash off screen into PNG frames (Splash.cs).
+    if (args.Length >= 2 && args[0] == "--splash-demo") { Environment.ExitCode = Splash.Demo(args[1]); return; }
     // Install.cs: "--install" / "--uninstall" (Settings › Apps runs that one), each with "--quiet" for the build check.
     // Double-clicked .loreconfig (ConfigTransfer.cs): import it, then start as usual (or tell the running copy's user).
     int imp = Array.IndexOf(args, "--import");
     if (imp >= 0 && imp + 1 < args.Length) {
       Application.EnableVisualStyles();
       bool running; using (var probe = new Mutex(false, @"Local\InitiaBard")) { running = !probe.WaitOne(0); if (!running) probe.ReleaseMutex(); }
-      if (running) { MessageBox.Show("Quit Lore Desktop or Initia Bard first (right-click its tray icon › Quit), then open the file again.", Brand.Name); return; }
+      if (running) { MessageBox.Show("Quit Lore Desktop or " + Brand.OldApp + " first (right-click its tray icon › Quit), then open the file again.", Brand.Name); return; }
       ConfigTransfer.ImportWithDialog(args[imp + 1]);
       args = new string[0];
     }
@@ -39,7 +41,7 @@ static class Program {
       // Lore Desktop while Initia Bard runs: offer to close it and take over (same pairing, same folder).
       if (!first && !handover && Brand.IsLore && Process.GetProcessesByName("InitiaBard").Length > 0) {
         Application.EnableVisualStyles();
-        if (MessageBox.Show("Initia Bard is running. Close it and run Lore Desktop instead? Same pairing, same settings.", Brand.Name, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) {
+        if (MessageBox.Show(Brand.OldApp + " is running. Close it and run Lore Desktop 2.0 instead? Same pairing, same settings.", Brand.Name, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) {
           foreach (var p in Process.GetProcessesByName("InitiaBard")) { try { p.Kill(); p.WaitForExit(5000); } catch { } }
           Ears.KillStale();
           try { first = m.WaitOne(TimeSpan.FromSeconds(10)); } catch (AbandonedMutexException) { first = true; }
@@ -52,13 +54,14 @@ static class Program {
         try { forwarded = Installer.OfferOrForward(!first); } catch (Exception e) { BardApp.Log("Install check failed: " + e.Message); }
         if (forwarded) { if (first) m.ReleaseMutex(); return; }
       }
-      if (!first) { MessageBox.Show("Lore Desktop or Initia Bard is already running (look for its icon in the tray).", Brand.Name); return; }
+      if (!first) { MessageBox.Show("Lore Desktop or " + Brand.OldApp + " is already running (look for its icon in the tray).", Brand.Name); return; }
       // Crashes are logged and queued for Initia (Reports.cs), then sent on the next start or poll.
       Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
       Application.ThreadException += (s, e) => { BardApp.Log("Unexpected error: " + e.Exception); Reports.Add("unhandled-exception", e.Exception); };
       AppDomain.CurrentDomain.UnhandledException += (s, e) => { var x = e.ExceptionObject as Exception; if (x != null) { BardApp.Log("Crash: " + x); Reports.Add("crash", x); } };
       Application.EnableVisualStyles();
       Application.SetCompatibleTextRenderingDefault(false);
+      Splash.Show(); // Lore Desktop only: Lore powering on while the modules come up (Splash.cs)
       Application.Run(new BardApp(args.Contains("--setup"), updated, args.Contains("--installed")));
     }
   }
@@ -97,6 +100,7 @@ partial class BardApp : ApplicationContext {
     menu.Items.Add(askItem);
     menu.Items.Add(undoItem);
     menu.Items.Add(new ToolStripSeparator());
+    if (Brand.IsLore) menu.Items.Add(new ToolStripMenuItem(Brand.MusicLabel) { Enabled = false });
     menu.Items.Add("Next track", null, delegate { Quick("pb.next", null); });
     var combatItem = new ToolStripMenuItem("Combat music", null, delegate { Quick("combat.toggle", null); });
     menu.Items.Add(combatItem);
@@ -131,7 +135,7 @@ partial class BardApp : ApplicationContext {
     sm.Items.Add("Copy diagnostics", null, delegate { CopyDiagnostics(); });
     sm.Items.Add("Export config...", null, delegate { ConfigTransfer.ExportWithDialog(); });
     sm.Items.Add("Import config...", null, delegate { if (ConfigTransfer.ImportWithDialog(null)) Restart(); });
-    if (Brand.IsLore) sm.Items.Add("Go back to Initia Bard", null, delegate { if (Handover.BackToInitiaBard()) { Quit(); try { Process.Start(new ProcessStartInfo(Handover.InitiaBardExe, "--handover") { UseShellExecute = false }); } catch (Exception e) { Log("Couldn't start Initia Bard: " + e.Message); } } });
+    if (Brand.IsLore) sm.Items.Add("Go back to " + Brand.OldApp, null, delegate { if (Handover.BackToInitiaBard()) { Quit(); try { Process.Start(new ProcessStartInfo(Handover.InitiaBardExe, "--handover") { UseShellExecute = false }); } catch (Exception e) { Log("Couldn't start " + Brand.OldApp + ": " + e.Message); } } });
     AddInstallMenu(sm);
     // Settings stay here until the Config tab is final (Director, 2026-12-03); then a single "Config..." replaces them.
     menu.Items.Add(settingsItem);
@@ -140,6 +144,7 @@ partial class BardApp : ApplicationContext {
     // By hand: Initia Bard itself, then Lore's ears (a new ears release comes without a new Initia Bard sometimes).
     updateItem.Click += async delegate { await CheckUpdate(true); if (initia != null) await Ears.Ensure(settings.url, Setup.Unprotect(settings.deviceKey)); };
     menu.Items.Add(updateItem);
+    if (Brand.IsLore) menu.Items.Add("About " + Brand.Name + "...", null, delegate { using (var f = new AboutForm()) f.ShowDialog(); });
     menu.Items.Add("Quit", null, delegate { Quit(); });
     menu.Opening += delegate {
       bool ready = initia != null;
@@ -161,7 +166,7 @@ partial class BardApp : ApplicationContext {
     if (justUpdated) { Log("Updated to " + Initia.Version + "."); tray.ShowBalloonTip(4000, Brand.Name, "Updated to " + Initia.Version + "." + (Installer.Installed ? "" : " New: install Lore properly (Start menu, uninstaller): right-click › Install on this PC..."), ToolTipIcon.Info); }
     else if (installed) tray.ShowBalloonTip(6000, Installer.Title, "Installed. Find Lore in the Start menu; uninstall it from Settings › Apps.", ToolTipIcon.Info);
     else if (!Installer.RunningInstalled && !Installer.Installed) tray.ShowBalloonTip(6000, Brand.Name, "Install Lore properly (Start menu, uninstaller): right-click here › Install on this PC...", ToolTipIcon.Info);
-    if (forceSetup || !Ready()) OpenSetup(); else Begin();
+    if (forceSetup || !Ready()) { Splash.Done("Setup first, sir."); OpenSetup(); } else Begin();
   }
 
   // Tray quick commands: the Stream Deck's commands (Deck.cs), answered with a balloon only when they fail or say so.
@@ -180,7 +185,8 @@ partial class BardApp : ApplicationContext {
       var lines = File.Exists(Setup.LogFile) ? File.ReadAllLines(Setup.LogFile) : new string[0];
       var text = Brand.Name + " " + Initia.Version + " on " + Environment.MachineName + " (" + Environment.OSVersion + ")\r\n" +
         "Ears: " + Ears.State + " · Face: " + (FaceOn ? "on" : "off") + " · Stream Deck keys: " + (DeckOn ? "on" : "off") + " · Installed: " + Installer.RunningInstalled + "\r\n\r\n" +
-        string.Join("\r\n", lines.Skip(Math.Max(0, lines.Length - 300)));
+        Supervisor.Text() + "\r\n\r\n" +
+        string.Join("\r\n", lines.Skip(Math.Max(0, lines.Length - 300))) + "\r\n\r\nHealth JSON (the same as GET /health):\r\n" + Supervisor.HealthJson();
       Clipboard.SetText(text);
       tray.ShowBalloonTip(2500, Brand.Name, "Diagnostics copied (last 300 log lines).", ToolTipIcon.Info);
     } catch (Exception e) { Log("Copy diagnostics failed: " + e.Message); }
@@ -188,7 +194,7 @@ partial class BardApp : ApplicationContext {
 
   void Restart() { Quit(); try { Process.Start(new ProcessStartInfo(Brand.ExePath, "--handover") { UseShellExecute = false }); } catch (Exception e) { Log("Restart failed: " + e.Message); } }
 
-  void Quit() { tray.Visible = false; timer.Stop(); if (FaceOn) StopFace(); StopDeck(); Ears.Stop(); ExitThread(); }
+  void Quit() { StopSupervising(); tray.Visible = false; timer.Stop(); if (FaceOn) StopFace(); StopDeck(); Ears.Stop(); ExitThread(); }
 
   // Install.cs from the tray: "Install on this PC..." for a loose copy, "Uninstall..." for the installed one.
   void AddInstallMenu(ToolStrip menu) {
@@ -236,14 +242,17 @@ partial class BardApp : ApplicationContext {
   void Begin() {
     settings = Setup.Load();
     initia = new Initia(settings.url, Setup.Unprotect(settings.deviceKey));
-    try { if (!bridgeStarted) { PbBridge.Start(Setup.BridgeDllFolder(settings)); bridgeStarted = true; } }
-    catch (Exception e) { Problem("Bridge: " + e.Message); Reports.Add("bridge-start-failed", e); return; }
+    // The splash (Splash.cs) waits for these; each reports in as the supervisor sees it come up (Supervise.cs),
+    // and it closes after 15 s regardless.
+    Splash.Expect("initia"); Splash.Expect("pb"); Splash.Expect("ears");
+    if (settings.localApi || (facePrefs != null && facePrefs.on)) Splash.Expect("api");
+    if (facePrefs != null && facePrefs.on) Splash.Expect("face");
+    if (Mic.Settings.on) Splash.Expect("mic");
     timer.Start();
     updateTimer.Start();
-    // Lore at the table: the voice recorder runs whenever Initia Bard does (Ears.cs). It idles until a game starts.
-    var _ears = Ears.Ensure(settings.url, Setup.Unprotect(settings.deviceKey));
-    if (settings.localApi) StartDeck();
-    if (facePrefs != null && facePrefs.on) StartFace(); // Lore's face (Face.cs), off until ticked
+    // Pocket Bard's bridge, Lore's ears (they idle until a game starts), the Local API, Lore's face and the local mic
+    // all start and heal under the supervisor (Supervise.cs): one failing never stops the others.
+    Supervise();
   }
 
   void OpenSetup() {
@@ -260,7 +269,8 @@ partial class BardApp : ApplicationContext {
     try {
       long hwnd = PocketBard.Window();
       if ((DateTime.Now - lastRead).TotalSeconds >= 6) {
-        try { now = PocketBard.Read(hwnd); } catch (Exception e) { now = new PbNow { running = hwnd != 0 }; Log("Read failed: " + e.Message); }
+        if (!PbBridge.Ready) now = new PbNow { running = hwnd != 0 }; // the supervisor is bringing the bridge back
+        else try { now = PocketBard.Read(hwnd); pbReadFails = 0; } catch (Exception e) { now = new PbNow { running = hwnd != 0 }; pbReadFails++; pbReadError = e.Message; Log("Read failed: " + e.Message); }
         lastRead = DateTime.Now;
       }
       var body = Initia.D("accept", hwnd != 0 && !pauseItem.Checked, "now", now != null ? now.ToJson() : null);
@@ -270,6 +280,7 @@ partial class BardApp : ApplicationContext {
       var r = await initia.Poll(body);
       if (failures > 0) timer.Interval = Math.Max(1, settings.pollSeconds) * 1000;
       failures = 0; warnedOffline = false;
+      Splash.Step("initia", true);
       OnPollDeck(r);
       if (pendingCatalog != null) { var c = pendingCatalog; pendingCatalog = null; await SendCatalog(c); }
       else if (r.ContainsKey("needCatalog") && Equals(r["needCatalog"], true) && !catalogAsked) { catalogAsked = true; OfferSavedCatalog(); }
@@ -393,7 +404,7 @@ partial class BardApp : ApplicationContext {
         return;
       }
       Log("Restarting as " + u.version + ".");
-      tray.Visible = false; StopDeck(); Ears.Stop(); ExitThread();
+      StopSupervising(); tray.Visible = false; StopDeck(); Ears.Stop(); ExitThread();
     } catch (Exception e) {
       Log("Update check failed: " + e.Message);
       var ie = e as InitiaException;
@@ -485,16 +496,32 @@ partial class BardApp : ApplicationContext {
     var key = state + size.Width;
     Icon ic;
     if (!icons.TryGetValue(key, out ic)) {
-      using (var s = typeof(BardApp).Assembly.GetManifestResourceStream("initia-bard-" + state + ".ico")) ic = new Icon(s, size);
+      using (var s = typeof(BardApp).Assembly.GetManifestResourceStream((state.StartsWith("lore-") ? "" : "initia-bard-") + state + ".ico")) ic = new Icon(s, size);
       icons[key] = ic;
     }
     return ic;
   }
+  // Lore Desktop shows Lore's face instead (icon/lore-<state>.ico): ready, rec (red dot), listening (bright rim),
+  // error (amber), off (grey: starting or not set up). Its tooltip says "Lore Desktop 2.0".
+  string iconState = "grey", iconTip = "";
   void SetIcon(string state, string tip) {
-    tray.Icon = BardIcon(state, SystemInformation.SmallIconSize);
-    tray.Text = Trim(tip, 63);
+    iconState = state; iconTip = tip;
+    tray.Icon = BardIcon(Brand.IsLore ? LoreIcon(state) : state, SystemInformation.SmallIconSize);
+    tray.Text = Trim(Brand.IsLore && tip.StartsWith(Brand.Name) ? Brand.Name + " " + Brand.Major + "." + Brand.Minor + tip.Substring(Brand.Name.Length) : tip, 63);
     statusItem.Text = Trim(tip.Replace(Brand.Name + ": ", ""), 70);
   }
+
+  string LoreIcon(string state) {
+    if (state == "grey") return "lore-off";
+    if (state == "red") return "lore-error";
+    if (DeckOn) {
+      if (Face() == "listening") return "lore-listening";
+      if (earsRec ?? ServerFlag("rec")) return "lore-rec";
+    }
+    return "lore-ready";
+  }
+  // Recording and Hey Lore change between polls: the ears' updates (Deck.cs) refresh the face in the tray too.
+  void RefreshTrayFace() { if (Brand.IsLore) SetIcon(iconState, iconTip); }
 
   public static void Log(string msg) {
     try {
@@ -519,10 +546,10 @@ class SetupForm : Form {
 
   public SetupForm(BardSettings settings, Action onBridgeStarted) {
     s = settings; onBridge = onBridgeStarted;
-    Text = "Initia Bard setup"; Icon = BardApp.BardIcon("green", new Size(32, 32)); Width = 560; Height = 560; FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen;
+    Text = Brand.Name + " setup"; Icon = BardApp.BardIcon("green", new Size(32, 32)); Width = 560; Height = 560; FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen;
     Font = new Font("Segoe UI", 9.5f);
     var y = 12;
-    Controls.Add(new Label { Text = "Initia Bard plays Initia's music cues in Pocket Bard. It presses Pocket Bard's buttons by name (Java Access Bridge): no keyboard, no mouse, works minimized.", Left = 14, Top = y, Width = 520, Height = 40 });
+    Controls.Add(new Label { Text = (Brand.IsLore ? "Initia Bard (powered by Lore)" : "Initia Bard") + " plays Initia's music cues in Pocket Bard. It presses Pocket Bard's buttons by name (Java Access Bridge): no keyboard, no mouse, works minimized.", Left = 14, Top = y, Width = 520, Height = 40 });
     y += 48;
     y = Step(y, "1. Pocket Bard", pbStatus, pbBtn, "Check", delegate { CheckPb(); });
     y = Step(y, "2. Java Access Bridge (for your Windows user only)", jabStatus, jabBtn, "Turn on", delegate { FixBridge(); });
@@ -537,7 +564,7 @@ class SetupForm : Form {
     y = Step(y, "4. Pair with Initia", pairStatus, pairBtn, "Get code", async delegate { await StartPair(); });
     codeLabel.Left = 30; codeLabel.Top = y; codeLabel.Width = 500; codeLabel.Height = 44; codeLabel.Font = new Font("Segoe UI", 20f, FontStyle.Bold); Controls.Add(codeLabel);
     y += 52;
-    autoBox.Text = "Start Initia Bard when I sign in to Windows"; autoBox.Left = 14; autoBox.Top = y; autoBox.Width = 400; autoBox.Checked = Setup.Autostart || string.IsNullOrEmpty(s.deviceKey); Controls.Add(autoBox);
+    autoBox.Text = "Start " + Brand.Name + " when I sign in to Windows"; autoBox.Left = 14; autoBox.Top = y; autoBox.Width = 400; autoBox.Checked = Setup.Autostart || string.IsNullOrEmpty(s.deviceKey); Controls.Add(autoBox);
     doneBtn.Text = "Done"; doneBtn.Left = 430; doneBtn.Top = y + 30; doneBtn.Width = 90; doneBtn.Click += delegate { Save(); Close(); }; Controls.Add(doneBtn);
     Shown += async delegate { CheckPb(); CheckBridge(); if (Setup.BridgeOn()) await CheckNet(); ShowPaired(); };
   }
