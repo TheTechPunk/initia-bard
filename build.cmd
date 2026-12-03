@@ -14,9 +14,10 @@ if errorlevel 1 exit /b 1
 "%CSC%" /nologo /codepage:65001 /optimize+ /target:winexe /platform:x64 /out:InitiaBard.exe /win32icon:icon\initia-bard-green.ico ^
   /resource:icon\initia-bard-green.ico,initia-bard-green.ico /resource:icon\initia-bard-amber.ico,initia-bard-amber.ico ^
   /resource:icon\initia-bard-red.ico,initia-bard-red.ico /resource:icon\initia-bard-grey.ico,initia-bard-grey.ico ^
+  /resource:icon\lore-ready.ico,lore-ready.ico /resource:icon\lore-rec.ico,lore-rec.ico /resource:icon\lore-listening.ico,lore-listening.ico /resource:icon\lore-error.ico,lore-error.ico /resource:icon\lore-off.ico,lore-off.ico ^
   /resource:wv2\Microsoft.Web.WebView2.Core.dll,wv2.Microsoft.Web.WebView2.Core.dll /resource:wv2\Microsoft.Web.WebView2.WinForms.dll,wv2.Microsoft.Web.WebView2.WinForms.dll /resource:wv2\WebView2Loader.dll,wv2.WebView2Loader.dll ^
   /r:wv2\Microsoft.Web.WebView2.Core.dll /r:wv2\Microsoft.Web.WebView2.WinForms.dll ^
   /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:System.Security.dll /r:System.Core.dll /r:System.Net.Http.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll ^
-  App.cs Initia.cs PocketBard.cs PbBridge.cs Setup.cs Updater.cs Reports.cs CodexMod.cs Ears.cs Audio.cs LocalApi.cs Deck.cs Mic.cs Face.cs FaceHost.cs Install.cs Config.cs Brand.cs ConfigTransfer.cs Diag.cs FaceGlyph.cs BuildInfo.cs
+  App.cs Initia.cs PocketBard.cs PbBridge.cs Setup.cs Updater.cs Reports.cs CodexMod.cs Ears.cs Audio.cs LocalApi.cs Deck.cs Mic.cs Face.cs FaceHost.cs Install.cs Config.cs Brand.cs ConfigTransfer.cs Diag.cs FaceGlyph.cs Splash.cs BuildInfo.cs
 if errorlevel 1 exit /b 1
 echo Built %~dp0InitiaBard.exe (build %BARD_BUILD%)

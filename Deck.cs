@@ -110,7 +110,7 @@ partial class BardApp {
     // For Lore's face (Face.cs): the Director is talking (remarks wait), and what the ears have heard so far.
     if (m.ContainsKey("talking")) { earsTalking = Equals(m["talking"], true); earsTalkingAt = DateTime.Now; }
     if (m.ContainsKey("heard")) earsHeard = Initia.S(m, "heard");
-    PushDeck();
+    PushDeck(); RefreshTrayFace();
   }
 
   // ---- commands ----

@@ -18,6 +18,8 @@ static class Program {
     bool first;
     // Build check only (release.yml): shows Lore's face host on a test page, saves a screenshot, quits.
     if (args.Length >= 3 && args[0] == "--face-demo") { FaceDemo.Run(args[1], args[2]); return; }
+    // Build check only (release.yml): renders the start-up splash off screen into PNG frames (Splash.cs).
+    if (args.Length >= 2 && args[0] == "--splash-demo") { Environment.ExitCode = Splash.Demo(args[1]); return; }
     // Install.cs: "--install" / "--uninstall" (Settings › Apps runs that one), each with "--quiet" for the build check.
     // Double-clicked .loreconfig (ConfigTransfer.cs): import it, then start as usual (or tell the running copy's user).
     int imp = Array.IndexOf(args, "--import");
@@ -59,6 +61,7 @@ static class Program {
       AppDomain.CurrentDomain.UnhandledException += (s, e) => { var x = e.ExceptionObject as Exception; if (x != null) { BardApp.Log("Crash: " + x); Reports.Add("crash", x); } };
       Application.EnableVisualStyles();
       Application.SetCompatibleTextRenderingDefault(false);
+      Splash.Show(); // Lore Desktop only: Lore powering on while the modules come up (Splash.cs)
       Application.Run(new BardApp(args.Contains("--setup"), updated, args.Contains("--installed")));
     }
   }
@@ -140,6 +143,7 @@ partial class BardApp : ApplicationContext {
     // By hand: Initia Bard itself, then Lore's ears (a new ears release comes without a new Initia Bard sometimes).
     updateItem.Click += async delegate { await CheckUpdate(true); if (initia != null) await Ears.Ensure(settings.url, Setup.Unprotect(settings.deviceKey)); };
     menu.Items.Add(updateItem);
+    if (Brand.IsLore) menu.Items.Add("About " + Brand.Name + "...", null, delegate { using (var f = new AboutForm()) f.ShowDialog(); });
     menu.Items.Add("Quit", null, delegate { Quit(); });
     menu.Opening += delegate {
       bool ready = initia != null;
@@ -161,7 +165,7 @@ partial class BardApp : ApplicationContext {
     if (justUpdated) { Log("Updated to " + Initia.Version + "."); tray.ShowBalloonTip(4000, Brand.Name, "Updated to " + Initia.Version + "." + (Installer.Installed ? "" : " New: install Lore properly (Start menu, uninstaller): right-click › Install on this PC..."), ToolTipIcon.Info); }
     else if (installed) tray.ShowBalloonTip(6000, Installer.Title, "Installed. Find Lore in the Start menu; uninstall it from Settings › Apps.", ToolTipIcon.Info);
     else if (!Installer.RunningInstalled && !Installer.Installed) tray.ShowBalloonTip(6000, Brand.Name, "Install Lore properly (Start menu, uninstaller): right-click here › Install on this PC...", ToolTipIcon.Info);
-    if (forceSetup || !Ready()) OpenSetup(); else Begin();
+    if (forceSetup || !Ready()) { Splash.Done("Setup first, sir."); OpenSetup(); } else Begin();
   }
 
   // Tray quick commands: the Stream Deck's commands (Deck.cs), answered with a balloon only when they fail or say so.
@@ -236,13 +240,20 @@ partial class BardApp : ApplicationContext {
   void Begin() {
     settings = Setup.Load();
     initia = new Initia(settings.url, Setup.Unprotect(settings.deviceKey));
-    try { if (!bridgeStarted) { PbBridge.Start(Setup.BridgeDllFolder(settings)); bridgeStarted = true; } }
-    catch (Exception e) { Problem("Bridge: " + e.Message); Reports.Add("bridge-start-failed", e); return; }
+    // The splash (Splash.cs) waits for these; each reports in below as it comes up, and it closes after 15 s regardless.
+    Splash.Expect("initia"); Splash.Expect("pb"); Splash.Expect("ears");
+    if (settings.localApi || (facePrefs != null && facePrefs.on)) Splash.Expect("api");
+    if (facePrefs != null && facePrefs.on) Splash.Expect("face");
+    if (Mic.Settings.on) Splash.Expect("mic");
+    try { if (!bridgeStarted) { PbBridge.Start(Setup.BridgeDllFolder(settings)); bridgeStarted = true; } Splash.Step("pb", true); }
+    catch (Exception e) { Splash.Step("pb", false); Splash.Done(); Problem("Bridge: " + e.Message); Reports.Add("bridge-start-failed", e); return; }
     timer.Start();
     updateTimer.Start();
     // Lore at the table: the voice recorder runs whenever Initia Bard does (Ears.cs). It idles until a game starts.
     var _ears = Ears.Ensure(settings.url, Setup.Unprotect(settings.deviceKey));
-    if (settings.localApi) StartDeck();
+    _ears.ContinueWith(t => Splash.Step("ears", Ears.Running));
+    if (Mic.Settings.on) Splash.Step("mic", !Mic.Status.StartsWith("error"));
+    if (settings.localApi) { StartDeck(); Splash.Step("api", DeckOn); }
     if (facePrefs != null && facePrefs.on) StartFace(); // Lore's face (Face.cs), off until ticked
   }
 
@@ -270,6 +281,7 @@ partial class BardApp : ApplicationContext {
       var r = await initia.Poll(body);
       if (failures > 0) timer.Interval = Math.Max(1, settings.pollSeconds) * 1000;
       failures = 0; warnedOffline = false;
+      Splash.Step("initia", true);
       OnPollDeck(r);
       if (pendingCatalog != null) { var c = pendingCatalog; pendingCatalog = null; await SendCatalog(c); }
       else if (r.ContainsKey("needCatalog") && Equals(r["needCatalog"], true) && !catalogAsked) { catalogAsked = true; OfferSavedCatalog(); }
@@ -485,16 +497,32 @@ partial class BardApp : ApplicationContext {
     var key = state + size.Width;
     Icon ic;
     if (!icons.TryGetValue(key, out ic)) {
-      using (var s = typeof(BardApp).Assembly.GetManifestResourceStream("initia-bard-" + state + ".ico")) ic = new Icon(s, size);
+      using (var s = typeof(BardApp).Assembly.GetManifestResourceStream((state.StartsWith("lore-") ? "" : "initia-bard-") + state + ".ico")) ic = new Icon(s, size);
       icons[key] = ic;
     }
     return ic;
   }
+  // Lore Desktop shows Lore's face instead (icon/lore-<state>.ico): ready, rec (red dot), listening (bright rim),
+  // error (amber), off (grey: starting or not set up). Its tooltip says "Lore Desktop 2.0".
+  string iconState = "grey", iconTip = "";
   void SetIcon(string state, string tip) {
-    tray.Icon = BardIcon(state, SystemInformation.SmallIconSize);
-    tray.Text = Trim(tip, 63);
+    iconState = state; iconTip = tip;
+    tray.Icon = BardIcon(Brand.IsLore ? LoreIcon(state) : state, SystemInformation.SmallIconSize);
+    tray.Text = Trim(Brand.IsLore && tip.StartsWith(Brand.Name) ? Brand.Name + " " + Brand.Major + "." + Brand.Minor + tip.Substring(Brand.Name.Length) : tip, 63);
     statusItem.Text = Trim(tip.Replace(Brand.Name + ": ", ""), 70);
   }
+
+  string LoreIcon(string state) {
+    if (state == "grey") return "lore-off";
+    if (state == "red") return "lore-error";
+    if (DeckOn) {
+      if (Face() == "listening") return "lore-listening";
+      if (earsRec ?? ServerFlag("rec")) return "lore-rec";
+    }
+    return "lore-ready";
+  }
+  // Recording and Hey Lore change between polls: the ears' updates (Deck.cs) refresh the face in the tray too.
+  void RefreshTrayFace() { if (Brand.IsLore) SetIcon(iconState, iconTip); }
 
   public static void Log(string msg) {
     try {
