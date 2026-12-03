@@ -69,36 +69,61 @@ partial class BardApp : ApplicationContext {
     Log("Initia Bard " + Initia.Version + " started" + (Installer.RunningInstalled ? " (installed)." : " from " + Installer.Self + "."));
     // Installed: keep Settings › Apps showing the version that runs now (it changes with every self-update).
     if (Installer.RunningInstalled) try { Installer.Register(); } catch (Exception e) { Log("Couldn't refresh the Settings › Apps entry: " + e.Message); }
+    // Right-click: quick commands first; the settings live under Settings (moving to Lore's Config tab).
     var menu = new ContextMenuStrip();
     menu.Items.Add(statusItem);
     menu.Items.Add(new ToolStripSeparator());
-    menu.Items.Add("Check Pocket Bard now", null, delegate { CheckNow(); });
-    menu.Items.Add("Re-scan Pocket Bard library (about 5 min)", null, delegate { Rescan(); });
+    menu.Items.Add(new ToolStripMenuItem("Open chat", null, delegate { OpenChat(); }) { Font = new Font(menu.Font, FontStyle.Bold) });
+    var askItem = new ToolStripMenuItem("Ask or note...", null, delegate { if (FaceOn) ToggleQuick("ask"); else OpenChat(); });
+    var undoItem = new ToolStripMenuItem("Undo Lore's last action", null, delegate { Quick("undo.last", "Undone."); });
+    menu.Items.Add(askItem);
+    menu.Items.Add(undoItem);
+    menu.Items.Add(new ToolStripSeparator());
+    menu.Items.Add("Next track", null, delegate { Quick("pb.next", null); });
+    var combatItem = new ToolStripMenuItem("Combat music", null, delegate { Quick("combat.toggle", null); });
+    menu.Items.Add(combatItem);
     menu.Items.Add(pauseItem);
     pauseItem.Click += delegate { pauseItem.Checked = !pauseItem.Checked; Log(pauseItem.Checked ? "Cues paused." : "Cues resumed."); };
+    menu.Items.Add("Mark this moment", null, delegate { Quick("mark.tap", "Marked."); });
+    var muteItem = new ToolStripMenuItem("Mute Lore (off the record)", null, delegate { Quick("pause.toggle", null); }) { ToolTipText = "No recording and no Hey Lore until you press it again (the same as /listen pause)." };
+    menu.Items.Add(muteItem);
     menu.Items.Add(new ToolStripSeparator());
-    menu.Items.Add("Setup...", null, delegate { OpenSetup(); });
+    menu.Items.Add("Open Lore dashboard", null, delegate { OpenInitia("/#/lore"); });
+    var settingsItem = new ToolStripMenuItem("Settings");
+    var sm = settingsItem.DropDown;
+    sm.Items.Add("Check Pocket Bard now", null, delegate { CheckNow(); });
+    sm.Items.Add("Re-scan Pocket Bard library (about 5 min)", null, delegate { Rescan(); });
+    sm.Items.Add("Setup...", null, delegate { OpenSetup(); });
+    sm.Items.Add(new ToolStripSeparator());
     autoItem.Checked = Setup.Autostart;
     autoItem.Click += delegate { Setup.Autostart = !Setup.Autostart; autoItem.Checked = Setup.Autostart; };
-    menu.Items.Add(autoItem);
-    updateItem.Text = "Check for updates (now " + Initia.Version + ")";
-    // By hand: Initia Bard itself, then Lore's ears (a new ears release comes without a new Initia Bard sometimes).
-    updateItem.Click += async delegate { await CheckUpdate(true); if (initia != null) await Ears.Ensure(settings.url, Setup.Unprotect(settings.deviceKey)); };
-    menu.Items.Add(updateItem);
-    AddDeckMenu(menu);
-    AddMicMenu(menu);
-    AddFaceMenu(menu);
-    AddInstallMenu(menu);
-    menu.Items.Add("Open log", null, delegate { try { Process.Start("notepad.exe", "\"" + Setup.LogFile + "\""); } catch { } });
-    menu.Items.Add(new ToolStripSeparator());
+    sm.Items.Add(autoItem);
+    AddFaceMenu(sm);
+    AddDeckMenu(sm);
+    AddMicMenu(sm);
     // Lore's music: which recording device (the virtual cable Pocket Bard plays into) Lore streams to the voice channel.
     var musicItem = new ToolStripMenuItem("Lore's music device");
     musicItem.DropDownItems.Add("(loading)");
     musicItem.DropDownOpening += delegate { FillMusicMenu(musicItem); };
-    menu.Items.Add(musicItem);
-    menu.Items.Add("Open Lore's ears log (table recording)", null, delegate { try { Process.Start("notepad.exe", "\"" + Ears.LogFile + "\""); } catch { } });
+    sm.Items.Add(musicItem);
+    sm.Items.Add(new ToolStripSeparator());
+    sm.Items.Add("Open log", null, delegate { try { Process.Start("notepad.exe", "\"" + Setup.LogFile + "\""); } catch { } });
+    sm.Items.Add("Open Lore's ears log (table recording)", null, delegate { try { Process.Start("notepad.exe", "\"" + Ears.LogFile + "\""); } catch { } });
+    AddInstallMenu(sm);
+    menu.Items.Add(settingsItem);
     menu.Items.Add(new ToolStripSeparator());
+    updateItem.Text = "Check for updates (now " + Initia.Version + ")";
+    // By hand: Initia Bard itself, then Lore's ears (a new ears release comes without a new Initia Bard sometimes).
+    updateItem.Click += async delegate { await CheckUpdate(true); if (initia != null) await Ears.Ensure(settings.url, Setup.Unprotect(settings.deviceKey)); };
+    menu.Items.Add(updateItem);
     menu.Items.Add("Quit", null, delegate { Quit(); });
+    menu.Opening += delegate {
+      bool ready = initia != null;
+      foreach (ToolStripItem it in new ToolStripItem[] { undoItem, combatItem, muteItem }) it.Enabled = ready;
+      askItem.ShortcutKeyDisplayString = FaceOn && hkQuick ? "Ctrl+Space" : null;
+      undoItem.ShortcutKeyDisplayString = FaceOn && hkUndo ? "Ctrl+Alt+Z" : null;
+      muteItem.Checked = LorePaused;
+    };
     tray.ContextMenuStrip = menu;
     tray.DoubleClick += delegate { OpenSetup(); };
     SetIcon("grey", "Initia Bard: starting");
@@ -115,10 +140,20 @@ partial class BardApp : ApplicationContext {
     if (forceSetup || !Ready()) OpenSetup(); else Begin();
   }
 
+  // Tray quick commands: the Stream Deck's commands (Deck.cs), answered with a balloon only when they fail or say so.
+  async void Quick(string cmd, string okText) {
+    var r = await DeckCommand(cmd, new Dictionary<string, object>(), new LocalApi.Client { name = "tray" });
+    bool ok = Equals(r.ContainsKey("ok") ? r["ok"] : null, true);
+    if (!ok) tray.ShowBalloonTip(4000, "Lore", Initia.S(r, "error") ?? "That didn't work.", ToolTipIcon.Warning);
+    else if (okText != null) tray.ShowBalloonTip(2000, "Lore", okText, ToolTipIcon.Info);
+  }
+  void OpenChat() { if (FaceOn) ShowChat(); else OpenInitia("/#/lore"); }
+  void OpenInitia(string hash) { try { Process.Start(settings.url.TrimEnd('/') + hash); } catch (Exception e) { Log("Couldn't open Initia: " + e.Message); } }
+
   void Quit() { tray.Visible = false; timer.Stop(); if (FaceOn) StopFace(); StopDeck(); Ears.Stop(); ExitThread(); }
 
   // Install.cs from the tray: "Install on this PC..." for a loose copy, "Uninstall..." for the installed one.
-  void AddInstallMenu(ContextMenuStrip menu) {
+  void AddInstallMenu(ToolStrip menu) {
     if (!Installer.RunningInstalled) {
       menu.Items.Add("Install on this PC...", null, delegate {
         using (var f = new InstallForm()) {
