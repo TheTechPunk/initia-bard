@@ -34,12 +34,12 @@ namespace LoreDesktop.Tests {
     }
 
     [Fact]
-    public void Fractions_are_decimal() {
+    public void Fractions_are_decimal_and_exponents_double() {
       var d = Obj("{\"x\":1.5,\"y\":0.1,\"z\":-2.25,\"e\":1e3}");
       Assert.Equal(1.5m, d["x"]);
       Assert.Equal(0.1m, d["y"]); // decimal, so no 0.1000000000000000055
       Assert.Equal(-2.25m, d["z"]);
-      Assert.IsType<decimal>(d["e"]); Assert.Equal(1000m, d["e"]);
+      Assert.IsType<double>(d["e"]); Assert.Equal(1000.0, d["e"]); // the real one reads exponents as double
     }
 
     [Fact]
