@@ -75,9 +75,11 @@ partial class BardApp {
     faceStarting = true;
     try {
       string why = WebView2Setup.Prepare();
-      if (why != null) { FaceProblem("Lore's face can't start: " + why + "."); return; }
+      if (why != null) { Splash.Step("face", false); FaceProblem("Lore's face can't start: " + why + "."); return; }
       await OpenFaceWindows();
+      Splash.Step("face", faceWin != null); Splash.Step("api", DeckOn);
     } catch (Exception e) {
+      Splash.Step("face", false);
       FaceProblem("Lore's face can't start: " + e.Message);
       Reports.Add("face-start-failed", e);
       CloseFaceWindows();
