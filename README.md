@@ -63,8 +63,8 @@ over it for the reason), and grey when it isn't set up. Right-click it for quick
   **Undo Lore's last action** (Ctrl+Alt+Z)
 - **Next track**, **Combat music**, **Pause music cues**, **Mark this moment**, **Mute Lore (off the record)**
 - **Open Lore dashboard**
-- **Settings** › Pocket Bard check and re-scan, Setup..., Start with Windows, Lore's face, Stream Deck keys, Lore's
-  mic, Lore's music device, logs, Install / Uninstall (moving to the Config tab in Lore's chat window)
+- **Config...**: Lore's Config tab (face, Start with Windows, Stream Deck, mic, music device, Pocket Bard, logs,
+  Install / Uninstall). Hold Shift while right-clicking for the old **Settings (offline)** submenu.
 - Check for updates (shows the running version), Quit
 
 ## Lore's face

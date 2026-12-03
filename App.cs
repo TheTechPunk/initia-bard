@@ -69,7 +69,7 @@ partial class BardApp : ApplicationContext {
     Log("Initia Bard " + Initia.Version + " started" + (Installer.RunningInstalled ? " (installed)." : " from " + Installer.Self + "."));
     // Installed: keep Settings › Apps showing the version that runs now (it changes with every self-update).
     if (Installer.RunningInstalled) try { Installer.Register(); } catch (Exception e) { Log("Couldn't refresh the Settings › Apps entry: " + e.Message); }
-    // Right-click: quick commands first; the settings live under Settings (moving to Lore's Config tab).
+    // Right-click: quick commands first; settings live in Config (Config.cs), the old submenu with Shift held.
     var menu = new ContextMenuStrip();
     menu.Items.Add(statusItem);
     menu.Items.Add(new ToolStripSeparator());
@@ -110,6 +110,9 @@ partial class BardApp : ApplicationContext {
     sm.Items.Add("Open log", null, delegate { try { Process.Start("notepad.exe", "\"" + Setup.LogFile + "\""); } catch { } });
     sm.Items.Add("Open Lore's ears log (table recording)", null, delegate { try { Process.Start("notepad.exe", "\"" + Ears.LogFile + "\""); } catch { } });
     AddInstallMenu(sm);
+    menu.Items.Add("Config...", null, delegate { ShowConfig(); });
+    // The old settings stay one Shift away (right-click with Shift held), for when Initia's Config page can't load.
+    settingsItem.Text = "Settings (offline)";
     menu.Items.Add(settingsItem);
     menu.Items.Add(new ToolStripSeparator());
     updateItem.Text = "Check for updates (now " + Initia.Version + ")";
@@ -123,6 +126,7 @@ partial class BardApp : ApplicationContext {
       askItem.ShortcutKeyDisplayString = FaceOn && hkQuick ? "Ctrl+Space" : null;
       undoItem.ShortcutKeyDisplayString = FaceOn && hkUndo ? "Ctrl+Alt+Z" : null;
       muteItem.Checked = LorePaused;
+      settingsItem.Visible = (Control.ModifierKeys & Keys.Shift) != 0;
     };
     tray.ContextMenuStrip = menu;
     tray.DoubleClick += delegate { OpenSetup(); };
