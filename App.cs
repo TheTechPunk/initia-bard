@@ -180,7 +180,8 @@ partial class BardApp : ApplicationContext {
       var lines = File.Exists(Setup.LogFile) ? File.ReadAllLines(Setup.LogFile) : new string[0];
       var text = Brand.Name + " " + Initia.Version + " on " + Environment.MachineName + " (" + Environment.OSVersion + ")\r\n" +
         "Ears: " + Ears.State + " · Face: " + (FaceOn ? "on" : "off") + " · Stream Deck keys: " + (DeckOn ? "on" : "off") + " · Installed: " + Installer.RunningInstalled + "\r\n\r\n" +
-        string.Join("\r\n", lines.Skip(Math.Max(0, lines.Length - 300)));
+        Supervisor.Text() + "\r\n\r\n" +
+        string.Join("\r\n", lines.Skip(Math.Max(0, lines.Length - 300))) + "\r\n\r\nHealth JSON (the same as GET /health):\r\n" + Supervisor.HealthJson();
       Clipboard.SetText(text);
       tray.ShowBalloonTip(2500, Brand.Name, "Diagnostics copied (last 300 log lines).", ToolTipIcon.Info);
     } catch (Exception e) { Log("Copy diagnostics failed: " + e.Message); }
@@ -188,7 +189,7 @@ partial class BardApp : ApplicationContext {
 
   void Restart() { Quit(); try { Process.Start(new ProcessStartInfo(Brand.ExePath, "--handover") { UseShellExecute = false }); } catch (Exception e) { Log("Restart failed: " + e.Message); } }
 
-  void Quit() { tray.Visible = false; timer.Stop(); if (FaceOn) StopFace(); StopDeck(); Ears.Stop(); ExitThread(); }
+  void Quit() { StopSupervising(); tray.Visible = false; timer.Stop(); if (FaceOn) StopFace(); StopDeck(); Ears.Stop(); ExitThread(); }
 
   // Install.cs from the tray: "Install on this PC..." for a loose copy, "Uninstall..." for the installed one.
   void AddInstallMenu(ToolStrip menu) {
@@ -236,14 +237,11 @@ partial class BardApp : ApplicationContext {
   void Begin() {
     settings = Setup.Load();
     initia = new Initia(settings.url, Setup.Unprotect(settings.deviceKey));
-    try { if (!bridgeStarted) { PbBridge.Start(Setup.BridgeDllFolder(settings)); bridgeStarted = true; } }
-    catch (Exception e) { Problem("Bridge: " + e.Message); Reports.Add("bridge-start-failed", e); return; }
     timer.Start();
     updateTimer.Start();
-    // Lore at the table: the voice recorder runs whenever Initia Bard does (Ears.cs). It idles until a game starts.
-    var _ears = Ears.Ensure(settings.url, Setup.Unprotect(settings.deviceKey));
-    if (settings.localApi) StartDeck();
-    if (facePrefs != null && facePrefs.on) StartFace(); // Lore's face (Face.cs), off until ticked
+    // Pocket Bard's bridge, Lore's ears (they idle until a game starts), the Local API, Lore's face and the local mic
+    // all start and heal under the supervisor (Supervise.cs): one failing never stops the others.
+    Supervise();
   }
 
   void OpenSetup() {
@@ -260,7 +258,8 @@ partial class BardApp : ApplicationContext {
     try {
       long hwnd = PocketBard.Window();
       if ((DateTime.Now - lastRead).TotalSeconds >= 6) {
-        try { now = PocketBard.Read(hwnd); } catch (Exception e) { now = new PbNow { running = hwnd != 0 }; Log("Read failed: " + e.Message); }
+        if (!PbBridge.Ready) now = new PbNow { running = hwnd != 0 }; // the supervisor is bringing the bridge back
+        else try { now = PocketBard.Read(hwnd); pbReadFails = 0; } catch (Exception e) { now = new PbNow { running = hwnd != 0 }; pbReadFails++; pbReadError = e.Message; Log("Read failed: " + e.Message); }
         lastRead = DateTime.Now;
       }
       var body = Initia.D("accept", hwnd != 0 && !pauseItem.Checked, "now", now != null ? now.ToJson() : null);
@@ -393,7 +392,7 @@ partial class BardApp : ApplicationContext {
         return;
       }
       Log("Restarting as " + u.version + ".");
-      tray.Visible = false; StopDeck(); Ears.Stop(); ExitThread();
+      StopSupervising(); tray.Visible = false; StopDeck(); Ears.Stop(); ExitThread();
     } catch (Exception e) {
       Log("Update check failed: " + e.Message);
       var ie = e as InitiaException;
