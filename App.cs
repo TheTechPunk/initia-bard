@@ -78,7 +78,7 @@ partial class BardApp : ApplicationContext {
   SetupForm setupForm;
   readonly System.Windows.Forms.Timer updateTimer = new System.Windows.Forms.Timer();
   readonly ToolStripMenuItem updateItem = new ToolStripMenuItem("Check for updates");
-  bool justUpdated, updating;
+  bool justUpdated, updating; DateTime lastDiag = DateTime.MinValue;
 
   public BardApp(bool forceSetup, bool updated, bool installed) {
     justUpdated = updated;
@@ -128,6 +128,7 @@ partial class BardApp : ApplicationContext {
     sm.Items.Add("Open log", null, delegate { try { Process.Start("notepad.exe", "\"" + Setup.LogFile + "\""); } catch { } });
     sm.Items.Add("Open Lore's ears log (table recording)", null, delegate { try { Process.Start("notepad.exe", "\"" + Ears.LogFile + "\""); } catch { } });
     sm.Items.Add(new ToolStripSeparator());
+    sm.Items.Add("Copy diagnostics", null, delegate { CopyDiagnostics(); });
     sm.Items.Add("Export config...", null, delegate { ConfigTransfer.ExportWithDialog(); });
     sm.Items.Add("Import config...", null, delegate { if (ConfigTransfer.ImportWithDialog(null)) Restart(); });
     if (Brand.IsLore) sm.Items.Add("Go back to Initia Bard", null, delegate { if (Handover.BackToInitiaBard()) { Quit(); try { Process.Start(new ProcessStartInfo(Handover.InitiaBardExe, "--handover") { UseShellExecute = false }); } catch (Exception e) { Log("Couldn't start Initia Bard: " + e.Message); } } });
@@ -172,6 +173,18 @@ partial class BardApp : ApplicationContext {
   }
   void OpenChat() { if (FaceOn) ShowChat(); else OpenInitia("/#/lore"); }
   void OpenInitia(string hash) { try { Process.Start(settings.url.TrimEnd('/') + hash); } catch (Exception e) { Log("Couldn't open Initia: " + e.Message); } }
+
+  // The last 300 log lines plus versions, for pasting into any Claude thread (the live stream is in Initia too).
+  void CopyDiagnostics() {
+    try {
+      var lines = File.Exists(Setup.LogFile) ? File.ReadAllLines(Setup.LogFile) : new string[0];
+      var text = Brand.Name + " " + Initia.Version + " on " + Environment.MachineName + " (" + Environment.OSVersion + ")\r\n" +
+        "Ears: " + Ears.State + " · Face: " + (FaceOn ? "on" : "off") + " · Stream Deck keys: " + (DeckOn ? "on" : "off") + " · Installed: " + Installer.RunningInstalled + "\r\n\r\n" +
+        string.Join("\r\n", lines.Skip(Math.Max(0, lines.Length - 300)));
+      Clipboard.SetText(text);
+      tray.ShowBalloonTip(2500, Brand.Name, "Diagnostics copied (last 300 log lines).", ToolTipIcon.Info);
+    } catch (Exception e) { Log("Copy diagnostics failed: " + e.Message); }
+  }
 
   void Restart() { Quit(); try { Process.Start(new ProcessStartInfo(Brand.ExePath, "--handover") { UseShellExecute = false }); } catch (Exception e) { Log("Restart failed: " + e.Message); } }
 
@@ -271,6 +284,7 @@ partial class BardApp : ApplicationContext {
       SetIcon(hwnd == 0 ? "amber" : "green", Brand.Name + ": connected · " + what);
       if (justUpdated) { justUpdated = false; Updater.Cleanup(); }
       var flush = Reports.Flush(initia); // queued error reports, in the background
+      if ((DateTime.Now - lastDiag).TotalSeconds >= 5) { lastDiag = DateTime.Now; var _d = Diag.Flush(initia); } // live diagnostics
       lastProblem = null;
     } catch (InitiaException e) {
       if (e.Status == 401) { Problem("Not paired any more: open Setup and pair again."); timer.Stop(); }
@@ -488,6 +502,7 @@ partial class BardApp : ApplicationContext {
       if (File.Exists(Setup.LogFile) && new FileInfo(Setup.LogFile).Length > 1024 * 1024) File.Copy(Setup.LogFile, Setup.LogFile + ".old", true);
       if (File.Exists(Setup.LogFile + ".old") && File.Exists(Setup.LogFile) && new FileInfo(Setup.LogFile).Length > 1024 * 1024) File.Delete(Setup.LogFile);
       File.AppendAllText(Setup.LogFile, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + msg + Environment.NewLine);
+      Diag.Add(msg);
     } catch { }
   }
 }

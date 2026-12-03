@@ -62,6 +62,7 @@ public class Initia {
   public Task<Dictionary<string, object>> LoreMark(Dictionary<string, object> body) { return SendAsync("POST", "/bard/lore/mark", body); }
   // Off the record (the same as /listen pause in Discord): {on: true|false} -> {ok, paused}.
   public Task<Dictionary<string, object>> LorePause(bool on) { return SendAsync("POST", "/bard/lore/pause", D("on", on)); }
+  public Task<Dictionary<string, object>> Diag(Dictionary<string, object> body) { return SendAsync("POST", "/bard/diag", body); }
   public Task<Dictionary<string, object>> LoreMarks() { return SendAsync("GET", "/bard/lore/marks", null); }
   // Lore's face (Face.cs): "the desktop app is running", every 30 s (initia src/desktop.js; fresh for 90 s).
   public Task<Dictionary<string, object>> Presence(Dictionary<string, object> body) { return SendAsync("POST", "/bard/lore/presence", body); }
