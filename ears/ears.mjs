@@ -25,7 +25,7 @@ import { DeckLink } from "./deck.mjs";
 import { MicEar, MicLink, makeSpotter, opusEncoder, readMicConfig, hotwordsText, backupClip, pruneBackups } from "./mic.mjs";
 import { fileURLToPath } from "node:url";
 
-export const VERSION = "1.7.3";
+export const VERSION = "1.7.5";
 const BASE = (process.env.INITIA_URL || "https://app.initia-ds.com").replace(/\/+$/, "");
 const KEY = process.env.INITIA_KEY || "";
 const DIR = process.env.EARS_DIR || join(process.env.LOCALAPPDATA || process.cwd(), "InitiaBard", "ears-data");
@@ -84,7 +84,8 @@ const EAR = (() => {
 // The callbacks one LocalEar needs; `holder.clip` is the clip being recorded on that track (Discord's or the local mic's).
 function earHooks(holder, where) {
   return {
-    onWake: (text) => log(`Heard ${where}: "${text.toLowerCase()}"`),
+    // "Hey Lore" heard: the face shows listening at once (not only at the ready beep), until the order ends.
+    onWake: (text) => { log(`Heard ${where}: "${text.toLowerCase()}"`); deck.state({ face: "listening" }); },
     // "Hey Lore" and a pause: the ready beep, from here (no round trip), and the clip stays open for the order.
     onReady: () => { const ok = readyBeepNow(); log(ok ? "Ready beep" + (MIC.cfg.beepLocal ? " (headset)" : "") : "Ready (no beep: not in a voice channel)"); deck.state({ face: "listening" }); },
     // A Stream Deck window (tap to talk, or Mark's note) closed with nothing said.
