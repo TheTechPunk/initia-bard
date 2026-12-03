@@ -185,7 +185,7 @@ partial class BardApp {
     if (bardExe != null || paired || Setup.BridgeDllFolder(settings) != null) {
       string ver = "";
       if (bardExe != null) try { var fv = FileVersionInfo.GetVersionInfo(bardExe); ver = fv.FileMajorPart + "." + fv.FileMinorPart + "." + fv.FileBuildPart; } catch { }
-      found = Initia.D("app", bardExe != null ? "Lore Desktop 1.0 (Initia Bard)" : "an earlier setup", "version", ver);
+      found = Initia.D("app", bardExe != null ? Brand.OldApp : "an earlier setup", "version", ver);
     }
     long hwnd = 0; try { hwnd = PocketBard.Window(); } catch { }
     string pbDetail = null;
