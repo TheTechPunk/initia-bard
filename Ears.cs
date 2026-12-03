@@ -102,6 +102,8 @@ public static class Ears {
   static void OnRequest(Process p, string json) {
     try {
       var m = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(json);
+      // The ready beep in the Director's headset (Mic.cs), not the voice channel.
+      if (Initia.S(m, "beep") == "ready") { Mic.Beep(); return; }
       string music = Initia.S(m, "music");
       long at; long.TryParse(Initia.S(m, "at") ?? "0", out at);
       if (music == "start") { Audio.Choose(Initia.S(m, "device"), false, at); Audio.Start(Audio.Chosen, p.StandardInput.BaseStream); }

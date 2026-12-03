@@ -20,7 +20,7 @@ const FILL_GAP_MS = 60;               // Discord sends nothing while you're quie
 
 // Lenient on purpose: the local model is small and "Lore" comes out many ways. A false hit only cuts a clip early and
 // attaches text; Initia checks the wake words again with its own rules.
-const WAKE = /\b(?:hey|hi|hay|okay|ok)\s+(?:lore|lor|laura|lora|loar|lord|law|lower|lure|lorry|laurie|lori|lorra|lorre|lauren|floor|lor[ae]?s?)\b|\ballure\b|\bhey\s?lor/;
+const WAKE = /\b(?:hey|hi|hay|okay|ok)\s+(?:lore|lor|laura|lora|loar|lord|law|lower|lure|lorry|laurie|lori|lorra|lorre|lauren|floor|lor[ae]?s?)\b|\ballure\b|\bhey\s?lor|\bhe\s?lore\b/;
 export const hasWake = (text) => WAKE.test(String(text || "").toLowerCase());
 // "Hey Lore" and nothing after it (yet).
 export function wakeOnly(text) {
@@ -32,6 +32,21 @@ export function wakeOnly(text) {
 // of quiet behind a bare "Hey Lore" the ready beep plays; the order may then start up to PRIMED_MS later, and reaches
 // onFinal as one sentence ("hey lore <order>"). "Hey Lore, <order>" in one breath works as before.
 export const READY_MS = 300;
+
+// The keyword spotter (mic.mjs, local mic only) heard "Hey Lore", but the small recognizer wrote it as something else
+// ("PEYLORE", "LAW", "HAY LOR") or dropped it: put the wake words back in front, and drop the misheard ones. Only the
+// first two words can be the wake, and only words that sound like "Lore" (or a lone "hey") are dropped.
+const LOREISH = /^(?:[a-z]*l(?:o|aw|au|ow|u)[a-z]*|hey|hay|he|hi|pay|a|ok|okay)$/;
+export function fixWake(text) {
+  const t = String(text || "").toLowerCase().trim();
+  // Wake words the text match knows, near the start: written the one way Initia's own check reads (src/voicecmd.js).
+  const m = WAKE.exec(t);
+  if (m && t.slice(0, m.index).split(/\s+/).filter(Boolean).length <= 2) return ["hey lore", t.slice(m.index + m[0].length).replace(/^[a-z]*/, "").replace(/^[^a-z0-9]+/, "")].filter(Boolean).join(" ");
+  const w = t.split(/\s+/).filter(Boolean);
+  let cut = 0;
+  for (let i = 0; i < Math.min(2, w.length); i++) { if (LOREISH.test(w[i])) cut = i + 1; else break; }
+  return ["hey lore", ...w.slice(cut)].join(" ");
+}
 export const PRIMED_MS = 8000;
 
 // The model directory shipped next to this file (or LORE_EAR_MODEL): encoder/decoder/joiner .onnx + tokens.txt.
@@ -40,15 +55,18 @@ export function findModel(dir) {
   const files = readdirSync(dir);
   const pick = (part) => files.find((f) => f.startsWith(part) && f.endsWith(".int8.onnx")) || files.find((f) => f.startsWith(part) && f.endsWith(".onnx"));
   const encoder = pick("encoder"), decoder = pick("decoder"), joiner = pick("joiner");
-  return encoder && decoder && joiner ? { encoder: join(dir, encoder), decoder: join(dir, decoder), joiner: join(dir, joiner), tokens: join(dir, "tokens.txt") } : null;
+  return encoder && decoder && joiner ? { encoder: join(dir, encoder), decoder: join(dir, decoder), joiner: join(dir, joiner), tokens: join(dir, "tokens.txt"), bpeVocab: files.includes("bpe.vocab") ? join(dir, "bpe.vocab") : null } : null;
 }
 
-export function makeRecognizer(model, { sherpa = null, threads = 2 } = {}) {
+// hotwords (mic.mjs, the local mic only): a file of campaign names to lean towards. It needs the model's bpe.vocab
+// (made by the release build) and the slower modified beam search; without either, plain greedy search as before.
+export function makeRecognizer(model, { sherpa = null, threads = 2, hotwords = null, hotwordsScore = 1.5 } = {}) {
   const lib = sherpa || require("sherpa-onnx-node");
+  const hot = hotwords && model.bpeVocab ? { decodingMethod: "modified_beam_search", maxActivePaths: 4, hotwordsFile: hotwords, hotwordsScore } : { decodingMethod: "greedy_search" };
   return new lib.OnlineRecognizer({
     featConfig: { sampleRate: 16000, featureDim: 80 },
-    modelConfig: { transducer: { encoder: model.encoder, decoder: model.decoder, joiner: model.joiner }, tokens: model.tokens, numThreads: threads, provider: "cpu", debug: 0 },
-    decodingMethod: "greedy_search",
+    modelConfig: { transducer: { encoder: model.encoder, decoder: model.decoder, joiner: model.joiner }, tokens: model.tokens, numThreads: threads, provider: "cpu", debug: 0, ...(hot.hotwordsFile ? { modelingUnit: "bpe", bpeVocab: model.bpeVocab } : {}) },
+    ...hot,
     enableEndpoint: true,
     rule1MinTrailingSilence: 2.4,               // nothing said at all
     rule2MinTrailingSilence: TRAILING_MS / 1000, // words, then this much quiet: the sentence is over
@@ -63,7 +81,7 @@ export function makeRecognizer(model, { sherpa = null, threads = 2 } = {}) {
 export class LocalEar {
   constructor(recognizer, { onWake = () => {}, onReady = () => {}, onFinal = () => {}, onExpire = () => {}, now = () => Date.now() } = {}) {
     this.rec = recognizer; this.onWake = onWake; this.onReady = onReady; this.onFinal = onFinal; this.onExpire = onExpire; this.now = now;
-    this.readied = false; this.primed = null;
+    this.readied = false; this.primed = null; this.kws = false; this.nextRec = null;
     this.stream = recognizer.createStream(); this.lastAudio = 0; this.lastFed = 0; this.startedAt = 0; this.woke = false; this.text = "";
   }
   feed(samples) {
@@ -90,6 +108,14 @@ export class LocalEar {
     if (note && this.lastAudio && this.text) { this.noteNow = true; return; }
     this.primed = { at: t, startedAt: t, endedAt: t, tap: true, note, ms };
   }
+  // The keyword spotter heard "Hey Lore" in this sentence (mic.mjs): it counts as woken whatever the words say.
+  spotted() {
+    this.kws = true;
+    if (!this.woke) { this.woke = true; this.onWake(this.text ? `${this.text.toLowerCase()} (spotted)` : "hey lore (spotted)"); }
+  }
+  // A new recognizer (campaign-name hints arrived, mic.mjs): used from the next sentence on.
+  useRecognizer(rec) { if (rec) this.nextRec = rec; if (!this.text && !this.lastAudio) this.swapRec(); }
+  swapRec() { if (!this.nextRec) return; this.rec = this.nextRec; this.nextRec = null; this.stream = this.rec.createStream(); }
   cancel() { const had = !!this.primed; this.primed = null; this.noteNow = false; return had; }
   get primedMs() { return this.primed?.ms || PRIMED_MS; }
   tick() {
@@ -103,17 +129,19 @@ export class LocalEar {
     if (!this.lastAudio) return;
     this.fillTo(now);
     this.step();
-    if (!this.readied && this.lastAudio && now - this.lastAudio >= READY_MS && wakeOnly(this.text)) { this.readied = true; this.onReady(this.text); }
+    if (!this.readied && this.lastAudio && now - this.lastAudio >= READY_MS && (wakeOnly(this.text) || (this.kws && wakeOnly(fixWake(this.text))))) { this.readied = true; this.onReady(this.text); }
   }
   step() {
     while (this.rec.isReady(this.stream)) this.rec.decode(this.stream);
     const text = this.rec.getResult(this.stream).text.trim();
     if (text !== this.text) { this.text = text; if (!this.woke && hasWake(text)) { this.woke = true; this.onWake(text); } }
     if (this.rec.isEndpoint(this.stream)) {
-      const out = { text: text.toLowerCase(), wake: this.woke || hasWake(text), startedAt: this.startedAt, endedAt: this.lastAudio };
+      const out = { text: this.kws ? fixWake(text) : text.toLowerCase(), wake: this.woke || hasWake(text), startedAt: this.startedAt, endedAt: this.lastAudio };
+      if (this.kws) out.spotted = true;
       const readied = this.readied;
       this.rec.reset(this.stream);
-      this.text = ""; this.woke = false; this.startedAt = 0; this.readied = false;
+      this.text = ""; this.woke = false; this.startedAt = 0; this.readied = false; this.kws = false;
+      if (this.nextRec) this.swapRec();
       this.lastAudio = 0; // stop ticking until the next word (feed() fills the gap then)
       if (!out.text) return;
       // A spoken note after the Mark key: the words as said, never an order.

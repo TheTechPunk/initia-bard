@@ -22,9 +22,10 @@ import { Music } from "./music.mjs";
 import { parseWav, toFrames, readyBeep } from "./speech.mjs";
 import { LocalEar, findModel, makeRecognizer, opusDecoder, PRIMED_MS } from "./localear.mjs";
 import { DeckLink } from "./deck.mjs";
+import { MicEar, MicLink, makeSpotter, opusEncoder, readMicConfig, hotwordsText, backupClip, pruneBackups } from "./mic.mjs";
 import { fileURLToPath } from "node:url";
 
-export const VERSION = "1.6.0";
+export const VERSION = "1.7.0";
 const BASE = (process.env.INITIA_URL || "https://app.initia-ds.com").replace(/\/+$/, "");
 const KEY = process.env.INITIA_KEY || "";
 const DIR = process.env.EARS_DIR || join(process.env.LOCALAPPDATA || process.cwd(), "InitiaBard", "ears-data");
@@ -53,8 +54,8 @@ const deck = new DeckLink({
     if (!ear) { log("Stream Deck: local listening is off, so the Lore and Mark keys can't open a window"); deck.state({ face: "ready" }); return; }
     if (m.cmd === "talk") {
       ear.prime({ ms: Math.max(2000, Math.min(15000, Number(m.ms) || PRIMED_MS)) });
-      const ok = music.say(READY_BEEP, { id: "ready" });
-      log(`Tap to talk${ok ? " (ready beep)" : " (no beep: not in a voice channel)"}`);
+      const ok = readyBeepNow();
+      log(`Tap to talk${MIC.active ? " (local mic)" : ""}${ok ? " (ready beep)" : " (no beep: not in a voice channel)"}`);
       deck.state({ face: "listening" });
     } else if (m.cmd === "note") {
       note.id = null; note.at = Number(m.at) || Date.now();
@@ -77,44 +78,125 @@ const EAR = (() => {
     if (!model) { log(`Local listening off: no speech model in ${dir}`); return null; }
     const t = Date.now(), rec = makeRecognizer(model), decode = opusDecoder();
     log(`Local listening on (${Date.now() - t} ms to load the speech model)`);
-    return { rec, decode, ear: null, clip: null };
+    return { rec, decode, ear: null, clip: null, model };
   } catch (e) { log("Local listening off:", e.message); return null; }
 })();
-function directorEar() {
+// The callbacks one LocalEar needs; `holder.clip` is the clip being recorded on that track (Discord's or the local mic's).
+function earHooks(holder, where) {
+  return {
+    onWake: (text) => log(`Heard ${where}: "${text.toLowerCase()}"`),
+    // "Hey Lore" and a pause: the ready beep, from here (no round trip), and the clip stays open for the order.
+    onReady: () => { const ok = readyBeepNow(); log(ok ? "Ready beep" + (MIC.cfg.beepLocal ? " (headset)" : "") : "Ready (no beep: not in a voice channel)"); deck.state({ face: "listening" }); },
+    // A Stream Deck window (tap to talk, or Mark's note) closed with nothing said.
+    onExpire: (p) => { log(p.note ? "Note window closed (nothing said)" : "Tap to talk: nothing said"); deck.state({ face: "ready" }); },
+    // The sentence is over. With "Hey Lore" in it, cut the clip now (instead of after a second of silence) and send
+    // the local words with it, so Initia can act before the cloud transcript is back. "Processing." plays from here
+    // too, when we've already heard it once (Initia then doesn't say it again).
+    onFinal: (f) => {
+      // A spoken note after the Mark key: cut the clip here and send it as a note (Initia files the cloud transcript
+      // onto the mark, src/lorenotes), never as an order.
+      if (f.note) {
+        const c = holder.clip;
+        const local = { text: f.text, endedAt: f.endedAt, at: Date.now(), note: note.id || "new" };
+        note.id = null;
+        log(`Spoken note heard (${local.note === "new" ? "no mark id" : "mark " + local.note})`);
+        if (c && !c.cut) { c.local = local; c.finish(); }
+        deck.state({ face: "ready" });
+        return;
+      }
+      if (!f.wake) return;
+      if (!f.wakeOnly) deck.state({ face: "thinking" });
+      const acked = !f.wakeOnly && !SELF_SPOKEN.test(f.text) && sayKind("heard");
+      const c = holder.clip;
+      if (c && !c.cut) { c.local = { text: f.text, endedAt: f.endedAt, at: Date.now(), acked, tap: !!f.tap }; c.finish(); }
+      else toInitia({ t: "local", text: f.text, startedAt: f.startedAt, endedAt: f.endedAt }); // the clip already went
+    },
+  };
+}
+// The ear that hears the Director right now: the local mic's when it's on and flowing, else the Discord track's.
+function directorEar() { return MIC.active ? MIC.ear : discordEar(); }
+function discordEar() {
   if (!EAR) return null;
   if (!EAR.ear) {
-    EAR.ear = new LocalEar(EAR.rec, {
-      onWake: (text) => log(`Heard locally: "${text.toLowerCase()}"`),
-      // "Hey Lore" and a pause: the ready beep, from here (no round trip), and the clip stays open for the order.
-      onReady: () => { const ok = music.say(READY_BEEP, { id: "ready" }); log(ok ? "Ready beep" : "Ready (no beep: not in a voice channel)"); deck.state({ face: "listening" }); },
-      // A Stream Deck window (tap to talk, or Mark's note) closed with nothing said.
-      onExpire: (p) => { log(p.note ? "Note window closed (nothing said)" : "Tap to talk: nothing said"); deck.state({ face: "ready" }); },
-      // The sentence is over. With "Hey Lore" in it, cut the clip now (instead of after a second of silence) and send
-      // the local words with it, so Initia can act before the cloud transcript is back. "Processing." plays from here
-      // too, when we've already heard it once (Initia then doesn't say it again).
-      onFinal: (f) => {
-        // A spoken note after the Mark key: cut the clip here and send it as a note (Initia files the cloud transcript
-        // onto the mark, src/lorenotes), never as an order.
-        if (f.note) {
-          const c = EAR.clip;
-          const local = { text: f.text, endedAt: f.endedAt, at: Date.now(), note: note.id || "new" };
-          note.id = null;
-          log(`Spoken note heard (${local.note === "new" ? "no mark id" : "mark " + local.note})`);
-          if (c && !c.cut) { c.local = local; c.finish(); }
-          deck.state({ face: "ready" });
-          return;
-        }
-        if (!f.wake) return;
-        if (!f.wakeOnly) deck.state({ face: "thinking" });
-        const acked = !f.wakeOnly && !SELF_SPOKEN.test(f.text) && sayKind("heard");
-        const c = EAR.clip;
-        if (c && !c.cut) { c.local = { text: f.text, endedAt: f.endedAt, at: Date.now(), acked, tap: !!f.tap }; c.finish(); }
-        else toInitia({ t: "local", text: f.text, startedAt: f.startedAt, endedAt: f.endedAt }); // the clip already went
-      },
-    });
+    EAR.ear = new LocalEar(EAR.rec, earHooks(EAR, "locally"));
     setInterval(() => { try { EAR.ear.tick(); } catch (e) { log("Local listening error:", e.message); } }, 50).unref?.();
   }
   return EAR.ear;
+}
+
+/* ---------------- the Director's own mic on this PC (mic.mjs, Initia Bard's Mic.cs) ---------------- */
+// Off until the Director ticks "Lore hears my mic" in Initia Bard's tray (mic.json). Only while Lore is recording a
+// session (not paused) and the Director is opted in. Discord-based listening stays exactly as it was otherwise.
+const MIC = {
+  cfg: {}, link: null, ear: null, micEar: null, spotter: null, hotRec: null, active: false, dropped: 0, kept: 0, backups: join(DIR, "mic-backup"),
+  get wanted() { return !!(this.cfg.on && this.cfg.pipe && EAR && S.want && !S.paused && S.director && S.allow.has(String(S.director))); },
+};
+const dSpk = { on: false, last: 0 }; // the Director speaking on Discord (the record follows Discord: mute = off the record)
+const heardOnDiscord = (t) => !!MIC.cfg.recordMuted || dSpk.on || t - dSpk.last < 600;
+function micSetup() {
+  if (MIC.micEar || !EAR) return;
+  const here = fileURLToPath(new URL(".", import.meta.url));
+  try { MIC.spotter = makeSpotter(process.env.LORE_KWS_MODEL || join(here, "kws-model"), join(here, "kws", "keywords.txt"), { threshold: Number(MIC.cfg.kwsThreshold) || 0.25 }); }
+  catch (e) { log("Keyword spotter off:", e.message); }
+  log(MIC.spotter ? "Local mic: keyword spotter ready" : "Local mic: no keyword spotter (text match only)");
+  const holder = { get clip() { return MIC.micEar?.clip || null; } };
+  MIC.ear = new LocalEar(MIC.hotRec || EAR.rec, earHooks(holder, "on the local mic"));
+  const encode = opusEncoder();
+  MIC.micEar = new MicEar({ ear: MIC.ear, spotter: MIC.spotter, encode, heardOnDiscord, primedMs: () => MIC.ear.primedMs, onClip: micClip, onTalking: (on) => talking(on, "mic") });
+  MIC.link = new MicLink({ log, onData: (c) => { if (!MIC.active) micState(); if (!MIC.active) return; try { MIC.micEar.data(c); } catch (e) { log("Local mic error:", e.message); } }, onState: () => micState() });
+  setInterval(() => { if (!MIC.active) return; try { MIC.ear.tick(); MIC.micEar.tick(); } catch (e) { log("Local mic error:", e.message); } }, 50).unref?.();
+  pruneBackups(MIC.backups);
+}
+function micState() {
+  const was = MIC.active;
+  MIC.active = !!(MIC.link?.healthy && MIC.wanted);
+  if (was === MIC.active) return;
+  log(MIC.active ? "Local mic on: Lore hears the Director on this PC" : "Local mic off: Lore hears the Director on Discord");
+  if (!MIC.active) { MIC.micEar?.finish(); talking(false, "mic"); }
+  report();
+}
+setInterval(() => {
+  MIC.cfg = readMicConfig(join(DIR, "mic.json"));
+  if (MIC.cfg.on && EAR) micSetup();
+  MIC.link?.want(MIC.wanted ? String(MIC.cfg.pipe) : null);
+  micState();
+}, 1000).unref?.();
+// A clip from the local mic: orders and notes always go up; plain speech only if Discord heard it too.
+function micClip(c) {
+  if (!S.want || S.paused) return;
+  if (!c.local && !c.discord) { MIC.dropped++; return; }
+  const bytes = oggOpus(c.packets, { channels: 1 });
+  MIC.kept++;
+  upload({ session: S.want.session, user: String(S.director), t: c.t, d: c.d, bytes, local: c.local, mic: true });
+  if (MIC.cfg.backup !== false) backupClip(MIC.backups, S.want.session, c, bytes);
+}
+// The ready beep: in the Director's headset only (Initia Bard plays it, Mic.cs) when they've ticked that, else in the
+// voice channel as before.
+function readyBeepNow() {
+  if (MIC.cfg.beepLocal) { process.stdout.write("@bard " + JSON.stringify({ beep: "ready" }) + "\n"); return true; }
+  return music.say(READY_BEEP, { id: "ready" });
+}
+// The Director talking right now (for the face: it holds its remarks), debounced 300 ms on the way down.
+const talk = { on: false, timer: null, src: {} };
+function talking(on, src) {
+  talk.src[src] = on;
+  const any = Object.values(talk.src).some(Boolean);
+  clearTimeout(talk.timer);
+  if (any && !talk.on) { talk.on = true; deck.state({ talking: true }); }
+  else if (!any && talk.on) talk.timer = setTimeout(() => { talk.on = false; deck.state({ talking: false }); }, 300);
+}
+// Tonight's names from Initia, for the local mic's recognizer.
+function useNames(list) {
+  if (!EAR?.model?.bpeVocab || !Array.isArray(list) || !list.length) return;
+  try {
+    const file = join(DIR, "hotwords.txt"), text = hotwordsText(list);
+    if (!text) return;
+    writeFileSync(file, text);
+    const t = Date.now();
+    MIC.hotRec = makeRecognizer(EAR.model, { hotwords: file });
+    MIC.ear?.useRecognizer(MIC.hotRec);
+    log(`Local mic: ${text.trim().split("\n").length} campaign names as hints (${Date.now() - t} ms)`);
+  } catch (e) { log("Couldn't use the campaign names:", e.message); }
 }
 
 /* ---------------- the link to Initia ---------------- */
@@ -130,7 +212,7 @@ function connect() {
 }
 const toInitia = (obj) => { try { if (S.ws?.readyState === WebSocket.OPEN) { S.ws.send(JSON.stringify(obj)); return true; } } catch {} return false; };
 function report() {
-  toInitia({ t: "state", state: S.state, clips: S.clips, failed: S.failed, spooled: spooled().length, version: VERSION, music: music.status(), localEar: !!EAR });
+  toInitia({ t: "state", state: S.state, clips: S.clips, failed: S.failed, spooled: spooled().length, version: VERSION, music: music.status(), localEar: !!EAR, mic: { on: !!MIC.cfg.on, active: MIC.active, kws: !!MIC.spotter, hints: !!MIC.hotRec, kept: MIC.kept, dropped: MIC.dropped } });
   deck.state({ rec: S.state === "ready" && !S.paused && !!S.want, paused: S.paused });
 }
 
@@ -155,6 +237,7 @@ function onInitia(m) {
   if (m.t === "pause") { S.paused = !!m.on; log(S.paused ? "Paused (off the record)" : "Listening again"); return; }
   if (m.t === "music") { music.set(m); return report(); }
   if (m.t === "say") { say(m).catch((e) => { log("Couldn't speak:", e.message); toInitia({ t: "said", id: m.id || null, ok: false, error: String(e.message).slice(0, 200) }); }); return; }
+  if (m.t === "names") { useNames(m.list); return; }
   if (m.t === "hush") { const had = music.hush(); log(had ? "Lore stopped talking (hush)" : "Hush: Lore wasn't talking"); return report(); }
 }
 
@@ -208,6 +291,7 @@ function join_(m) {
   if (S.conn) { try { S.conn.destroy(); } catch {} S.conn = null; }
   S.want = { guildId: m.guildId, channelId: m.channelId, session: m.session }; S.server = null;
   log(`Joining channel ${m.channelId} for session ${m.session} (${S.allow.size} people may be recorded)`);
+  if (MIC.cfg.on) toInitia({ t: "names" }); // campaign names for the local mic's recognizer (older Initia ignores it)
   const conn = joinVoiceChannel({
     // Not self-muted: Lore may play music (he only "speaks" while music plays).
     guildId: m.guildId, channelId: m.channelId, selfDeaf: false, selfMute: false, daveEncryption: true,
@@ -231,8 +315,9 @@ function join_(m) {
   // Never got past signalling (no voice pass from Discord): say so and ask again.
   setTimeout(() => { if (S.conn === conn && conn.state.status === VoiceConnectionStatus.Signalling) { log("Still signalling after 20 s; asking Discord again"); try { conn.rejoin(); } catch (e) { log("Rejoin failed:", e.message); } } }, 20_000);
   conn.on("debug", (d) => { if (/dave|decrypt|transition/i.test(d)) log("Voice debug:", d); });
-  conn.receiver.speaking.on("start", (userId) => { if (String(userId) === S.bot) return; music.voice(true); heard(userId); listen(conn, userId); });
-  conn.receiver.speaking.on("end", (userId) => { if (String(userId) !== S.bot) music.voice(conn.receiver.speaking.users.size > 0); });
+  const isDir = (u) => !!S.director && String(u) === String(S.director);
+  conn.receiver.speaking.on("start", (userId) => { if (String(userId) === S.bot) return; music.voice(true); heard(userId); if (isDir(userId)) { dSpk.on = true; dSpk.last = Date.now(); if (!MIC.active) talking(true, "discord"); } listen(conn, userId); });
+  conn.receiver.speaking.on("end", (userId) => { if (String(userId) !== S.bot) music.voice(conn.receiver.speaking.users.size > 0); if (isDir(userId)) { dSpk.on = false; dSpk.last = Date.now(); talking(false, "discord"); } });
 }
 
 function leave(why) {
@@ -257,7 +342,9 @@ function listen(conn, userId) {
   if (conn.receiver.subscriptions.has(userId)) return;
   const session = S.want.session;
   const isDirector = !!S.director && String(userId) === String(S.director);
-  const ear = isDirector ? directorEar() : null;
+  // The local mic is hearing the Director (mic.mjs): their Discord track isn't recorded twice.
+  if (isDirector && MIC.active) return;
+  const ear = isDirector ? discordEar() : null;
   // The Director's clip ends on our own clock: after a second of quiet as usual, but while a bare "Hey Lore" waits for
   // its order (the ready beep played), it stays open, so wake and order reach Initia as one line.
   const stream = conn.receiver.subscribe(userId, { end: ear ? { behavior: EndBehaviorType.Manual } : { behavior: EndBehaviorType.AfterSilence, duration: SILENCE_MS } });
@@ -275,6 +362,7 @@ function listen(conn, userId) {
     if ((samples / 48 >= MAX_CLIP_MS || clip.local) && conn.receiver.speaking.users.has(userId)) setTimeout(() => listen(conn, userId), 0);
   };
   stream.on("data", (p) => {
+    if (isDirector && MIC.active) return finish(); // the local mic took over mid-clip
     if (!start) start = Date.now();
     lastPkt = Date.now();
     packets.push(p); samples += packetSamples(p) || 960;
@@ -292,6 +380,7 @@ async function post(c) {
   // X-Local-Tap: the order came after a tap on the Stream Deck's Lore key, so the cloud transcript has no "Hey Lore"
   // in it. X-Local-Note: a spoken note for that mark (or "new"), never an order.
   const local = c.local ? { "X-Local-Text": encodeURIComponent(String(c.local.text).slice(0, 400)), "X-Local-End": String(c.local.endedAt || ""), "X-Local-Sent": String(Date.now()), ...(c.local.acked ? { "X-Local-Acked": "heard" } : {}), ...(c.local.tap ? { "X-Local-Tap": "1" } : {}), ...(c.local.note ? { "X-Local-Note": String(c.local.note) } : {}) } : {};
+  if (c.mic) local["X-Local-Mic"] = "1"; // the Director's PC mic, not their Discord track
   const r = await fetch(clipUrl(c), { method: "POST", headers: { Authorization: `Bearer ${KEY}`, "Content-Type": "audio/ogg", "User-Agent": `InitiaLoreEars/${VERSION}`, ...local }, body: c.bytes });
   if (r.status === 400 || r.status === 404 || r.status === 413) { log(`Initia refused a clip (${r.status}); dropping it`); return true; }
   if (!r.ok) throw new Error(`Initia answered ${r.status}`);
