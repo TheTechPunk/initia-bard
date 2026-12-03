@@ -65,6 +65,7 @@ partial class BardApp {
   public string Face() {
     var ef = EarsFace();
     if (ef != null) return ef;
+    if (ChatBusy) return "thinking"; // an ask typed in Lore's chat window (Face.cs)
     if (!Online || PbStuck || ServerFlag("error")) return "error";
     if (CombatActive) return "combat";
     if (earsPaused == true || (earsPaused == null && ServerFlag("paused"))) return "muted";
