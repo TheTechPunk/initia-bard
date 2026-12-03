@@ -46,6 +46,18 @@ export function toFrames({ rate, samples }, gain = 1) {
   return list;
 }
 
+// "Ready": one short rising chirp, made here so it plays the instant the Director pauses after "Hey Lore". Different
+// from Initia's "done" beep (two tones, src/speak.js).
+export function readyBeep({ rate = 24000, amp = 0.2 } = {}) {
+  const len = Math.round(rate * 0.09), fade = Math.round(rate * 0.006), samples = new Float32Array(len);
+  let ph = 0;
+  for (let j = 0; j < len; j++) {
+    const f = 740 + (1180 - 740) * (j / len); ph += 2 * Math.PI * f / rate;
+    samples[j] = Math.sin(ph) * amp * 32767 * Math.min(1, j / fade, (len - j) / fade);
+  }
+  return toFrames({ rate, samples });
+}
+
 // One 20 ms frame: music at musicGain plus speech at full level, clipped. Either may be missing.
 export function mixFrame(music, speech, musicGain) {
   const out = Buffer.alloc(FRAME);

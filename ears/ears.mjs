@@ -19,11 +19,11 @@ import { mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync, append
 import { join } from "node:path";
 import { oggOpus, packetSamples } from "./ogg.mjs";
 import { Music } from "./music.mjs";
-import { parseWav, toFrames } from "./speech.mjs";
-import { LocalEar, findModel, makeRecognizer, opusDecoder } from "./localear.mjs";
+import { parseWav, toFrames, readyBeep } from "./speech.mjs";
+import { LocalEar, findModel, makeRecognizer, opusDecoder, PRIMED_MS } from "./localear.mjs";
 import { fileURLToPath } from "node:url";
 
-export const VERSION = "1.4.0";
+export const VERSION = "1.5.0";
 const BASE = (process.env.INITIA_URL || "https://app.initia-ds.com").replace(/\/+$/, "");
 const KEY = process.env.INITIA_KEY || "";
 const DIR = process.env.EARS_DIR || join(process.env.LOCALAPPDATA || process.cwd(), "InitiaBard", "ears-data");
@@ -60,12 +60,16 @@ function directorEar() {
   if (!EAR.ear) {
     EAR.ear = new LocalEar(EAR.rec, {
       onWake: (text) => log(`Heard locally: "${text.toLowerCase()}"`),
+      // "Hey Lore" and a pause: the ready beep, from here (no round trip), and the clip stays open for the order.
+      onReady: () => { const ok = music.say(READY_BEEP, { id: "ready" }); log(ok ? "Ready beep" : "Ready (no beep: not in a voice channel)"); },
       // The sentence is over. With "Hey Lore" in it, cut the clip now (instead of after a second of silence) and send
-      // the local words with it, so Initia can act before the cloud transcript is back.
+      // the local words with it, so Initia can act before the cloud transcript is back. "Processing." plays from here
+      // too, when we've already heard it once (Initia then doesn't say it again).
       onFinal: (f) => {
         if (!f.wake) return;
+        const acked = !f.wakeOnly && !SELF_SPOKEN.test(f.text) && sayKind("heard");
         const c = EAR.clip;
-        if (c && !c.cut) { c.local = { text: f.text, endedAt: f.endedAt, at: Date.now() }; c.finish(); }
+        if (c && !c.cut) { c.local = { text: f.text, endedAt: f.endedAt, at: Date.now(), acked }; c.finish(); }
         else toInitia({ t: "local", text: f.text, startedAt: f.startedAt, endedAt: f.endedAt }); // the clip already went
       },
     });
@@ -114,6 +118,22 @@ function onInitia(m) {
 /* ---------------- Lore's voice ---------------- */
 // Fixed lines (greetings, "heard you") come back again and again: keep the last few decoded in memory.
 const voiceCache = new Map();
+// ...and by kind ("heard" = "Working." / "Processing." / "On it."), so the ears can say one the moment the Director
+// finishes a "Hey Lore" order, without waiting for Initia. Only lines Initia has already sent this run.
+const byKind = new Map(); let lastKind = {};
+function sayKind(kind) {
+  const list = byKind.get(kind) || [];
+  if (!list.length) return false;
+  const pool = list.length > 1 ? list.filter((x) => x.id !== lastKind[kind]) : list;
+  const pick = pool[Math.floor(Math.random() * pool.length)];
+  lastKind[kind] = pick.id;
+  const ok = music.say(pick.frames, { id: pick.id });
+  if (ok) log(`Lore says ${pick.id} (heard on this PC)`);
+  return ok;
+}
+// "Hey Lore, <order>" lines Initia answers by speaking or by going quiet: no "Processing." in front of them.
+const SELF_SPOKEN = /\b(?:dismissed|you may go|you can go|that s all|that's all|disconnect|log ?off|sign ?off|go away|get out|leave|stop|shut up|quiet|hush|enough|say hi|say hello|greet|introduce|read (?:the |last )?recap)\b/;
+const READY_BEEP = readyBeep();
 async function say(m) {
   const path = String(m.path || "");
   if (!/^\/bard\/ears\/say\?/.test(path)) throw new Error("bad path");
@@ -124,6 +144,8 @@ async function say(m) {
     frames = toFrames(parseWav(Buffer.from(await r.arrayBuffer())), Math.max(0, Math.min(2, Number(m.gain) || 1)));
     if (m.cache) { voiceCache.set(path, frames); while (voiceCache.size > 40) voiceCache.delete(voiceCache.keys().next().value); }
   }
+  const kind = String(m.id || "").split(":")[0];
+  if (m.cache && kind === "heard" && !(byKind.get(kind) || []).some((x) => x.id === m.id)) byKind.set(kind, [...(byKind.get(kind) || []), { id: m.id, frames }].slice(-6));
   if (m.interrupt) music.hush();
   const ok = music.say(frames, { id: m.id || null });
   log(ok ? `Lore says ${m.id || "something"} (${(frames.length / 50).toFixed(1)} s)` : "Lore can't speak: not in a voice channel");
@@ -190,14 +212,18 @@ function listen(conn, userId) {
   if (S.paused || !S.want || !S.allow.has(String(userId)) || String(userId) === S.bot) return;
   if (conn.receiver.subscriptions.has(userId)) return;
   const session = S.want.session;
-  const stream = conn.receiver.subscribe(userId, { end: { behavior: EndBehaviorType.AfterSilence, duration: SILENCE_MS } });
-  const packets = []; let start = 0, samples = 0, cut = false;
   const isDirector = !!S.director && String(userId) === String(S.director);
   const ear = isDirector ? directorEar() : null;
+  // The Director's clip ends on our own clock: after a second of quiet as usual, but while a bare "Hey Lore" waits for
+  // its order (the ready beep played), it stays open, so wake and order reach Initia as one line.
+  const stream = conn.receiver.subscribe(userId, { end: ear ? { behavior: EndBehaviorType.Manual } : { behavior: EndBehaviorType.AfterSilence, duration: SILENCE_MS } });
+  const packets = []; let start = 0, samples = 0, cut = false, lastPkt = Date.now();
   const clip = { cut: false, local: null, finish: () => finish() };
   if (ear) EAR.clip = clip;
+  const quiet = ear ? setInterval(() => { if (Date.now() - lastPkt >= (ear.primed ? PRIMED_MS + 500 : SILENCE_MS)) finish(); }, 50) : null;
   const finish = () => {
     if (cut) return; cut = true; clip.cut = true;
+    if (quiet) clearInterval(quiet);
     try { stream.destroy(); } catch {}
     if (packets.length >= MIN_PACKETS && !S.paused) upload({ session, user: String(userId), t: start, d: Math.round(samples / 48), bytes: oggOpus(packets), local: clip.local });
     // Still talking after a 30-second cut, or after the local ear cut a "Hey Lore" sentence: keep going in a new clip
@@ -206,6 +232,7 @@ function listen(conn, userId) {
   };
   stream.on("data", (p) => {
     if (!start) start = Date.now();
+    lastPkt = Date.now();
     packets.push(p); samples += packetSamples(p) || 960;
     if (ear) { try { ear.feed(EAR.decode(p)); } catch (e) { /* a packet the decoder can't read: the cloud still has it */ } }
     if (samples / 48 >= MAX_CLIP_MS) finish();
@@ -218,7 +245,7 @@ function listen(conn, userId) {
 const clipUrl = (c) => `${BASE}/bard/ears/clip?${new URLSearchParams({ s: c.session, u: c.user, t: String(c.t), d: String(c.d) })}`;
 async function post(c) {
   // Heard locally (localear.mjs): the words, and how long after the end of the sentence this clip left.
-  const local = c.local ? { "X-Local-Text": encodeURIComponent(String(c.local.text).slice(0, 400)), "X-Local-End": String(c.local.endedAt || ""), "X-Local-Sent": String(Date.now()) } : {};
+  const local = c.local ? { "X-Local-Text": encodeURIComponent(String(c.local.text).slice(0, 400)), "X-Local-End": String(c.local.endedAt || ""), "X-Local-Sent": String(Date.now()), ...(c.local.acked ? { "X-Local-Acked": "heard" } : {}) } : {};
   const r = await fetch(clipUrl(c), { method: "POST", headers: { Authorization: `Bearer ${KEY}`, "Content-Type": "audio/ogg", "User-Agent": `InitiaLoreEars/${VERSION}`, ...local }, body: c.bytes });
   if (r.status === 400 || r.status === 404 || r.status === 413) { log(`Initia refused a clip (${r.status}); dropping it`); return true; }
   if (!r.ok) throw new Error(`Initia answered ${r.status}`);
