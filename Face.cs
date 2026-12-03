@@ -303,7 +303,7 @@ partial class BardApp {
       case "ready": lastFaceState = null; PushFace(true); break;
       case "layout": if (from == faceWin) { faceScale = PageScale(m); ApplyFaceLayout(m.ContainsKey("rects") ? m["rects"] : null); } break;
       case "open": if (Initia.S(m, "what") == "chat") { if (chatWin != null && chatWin.Visible && chatWin.ContainsFocus) HideChat(); else ShowChat(); } break;
-      case "drag": if (from == faceWin) BeginDrag(); break;
+      case "drag": if (from == faceWin) BeginDrag(); else if (from == chatWin) chatWin.DragMove(); break;
       case "faceFrame": if (from == faceWin) OnFaceFrame(m); break;
       case "menu": ShowFaceMenu(); break;
       case "busy": if (from == chatWin) { chatBusyAt = Equals(m.ContainsKey("on") ? m["on"] : null, true) ? DateTime.Now : DateTime.MinValue; PushFace(false); } break;
