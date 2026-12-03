@@ -11,3 +11,5 @@ desktop/bin/
 desktop/obj/
 out/
 Lore.exe
+tests/*/bin/
+tests/*/obj/
