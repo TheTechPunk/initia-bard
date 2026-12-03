@@ -45,6 +45,11 @@
     <EmbeddedResource Include="..\icon\initia-bard-amber.ico" LogicalName="initia-bard-amber.ico" />
     <EmbeddedResource Include="..\icon\initia-bard-red.ico" LogicalName="initia-bard-red.ico" />
     <EmbeddedResource Include="..\icon\initia-bard-grey.ico" LogicalName="initia-bard-grey.ico" />
+    <EmbeddedResource Include="..\icon\lore-ready.ico" LogicalName="lore-ready.ico" />
+    <EmbeddedResource Include="..\icon\lore-rec.ico" LogicalName="lore-rec.ico" />
+    <EmbeddedResource Include="..\icon\lore-listening.ico" LogicalName="lore-listening.ico" />
+    <EmbeddedResource Include="..\icon\lore-error.ico" LogicalName="lore-error.ico" />
+    <EmbeddedResource Include="..\icon\lore-off.ico" LogicalName="lore-off.ico" />
     <EmbeddedResource Include="$(NuGetPackageRoot)microsoft.web.webview2\$(WebView2Version)\runtimes\win-x64\native\WebView2Loader.dll" LogicalName="wv2.WebView2Loader.dll" />
   </ItemGroup>
   <!-- BuildInfo.Build = LoreBuild (InitiaBard.exe gets it from build.cmd instead). -->
