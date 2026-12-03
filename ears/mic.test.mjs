@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { EventEmitter } from "node:events";
 import { createRequire } from "node:module";
-import { Gate, MicEar, MicLink, hotwordsText, backupClip, pruneBackups, makeSpotter, opusEncoder, FRAME_SAMPLES, FRAME_BYTES, MIC_RATE } from "./mic.mjs";
+import { Gate, GatedInput, MicEar, MicLink, hotwordsText, backupClip, pruneBackups, makeSpotter, opusEncoder, FRAME_SAMPLES, FRAME_BYTES, MIC_RATE } from "./mic.mjs";
 import { fixWake, wakeOnly, hasWake, LocalEar, findModel, makeRecognizer } from "./localear.mjs";
 import { oggOpus, packetSamples } from "./ogg.mjs";
 
@@ -25,6 +25,23 @@ test("the gate passes speech (with the moment before it) and drops the room", ()
   let tail = 0;
   for (let i = 0; i < 40; i++) tail += g.push(hiss()).length;
   assert.ok(g.open === false && tail >= 15 && tail <= 25, `closes ~400 ms after the words (${tail} frames)`);
+});
+
+test("a mic that arrives noise-gated (pure silence, then words at full volume) is spotted; a real mic's hiss never is", () => {
+  const word = (g) => { for (let i = 0; i < 25; i++) g.push(tone(0.1)); };
+  const gated = new GatedInput();
+  for (let n = 0; n < 2; n++) { for (let i = 0; i < 20; i++) gated.push(new Float32Array(FRAME_SAMPLES)); word(gated); }
+  assert.equal(gated.gated, false, "two words could be luck");
+  for (let i = 0; i < 20; i++) gated.push(new Float32Array(FRAME_SAMPLES).fill(1 / 32768)); // one bit of dither is still "nothing"
+  word(gated);
+  assert.equal(gated.gated, true);
+  const real = new GatedInput();
+  for (let n = 0; n < 10; n++) { for (let i = 0; i < 20; i++) real.push(hiss(0.0005)); word(real); }
+  assert.equal(real.gated, false);
+  // a short dropout isn't a gate
+  const blip = new GatedInput();
+  for (let n = 0; n < 10; n++) { for (let i = 0; i < 3; i++) blip.push(new Float32Array(FRAME_SAMPLES)); word(blip); }
+  assert.equal(blip.gated, false);
 });
 
 test("the keyword spotter's 'Hey Lore' puts the wake words back when the small model misheard them", () => {
