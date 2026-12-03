@@ -152,6 +152,8 @@ public class FaceWindow : Form {
   readonly List<string> queue = new List<string>();
   public event Action<FaceWindow, Dictionary<string, object>> Message;
   public bool Quitting;
+  public bool PageReady { get { return pageReady; } }
+  public int Crashes; // WebView2 process failures (each one reloads the page)
   static Task<CoreWebView2Environment> env;
   static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 4 * 1024 * 1024 };
 
@@ -225,7 +227,7 @@ public class FaceWindow : Form {
       var h = Message; if (h != null) h(this, m);
     };
     core.NavigationCompleted += (o, a) => { if (!a.IsSuccess) BardApp.Log("Lore's face: the " + Kind + " page didn't load (" + a.WebErrorStatus + ")."); };
-    core.ProcessFailed += (o, a) => { BardApp.Log("Lore's face: WebView2 " + a.ProcessFailedKind + "; reloading."); pageReady = false; var t = new Timer { Interval = 2000 }; t.Tick += delegate { t.Stop(); t.Dispose(); try { web.CoreWebView2.Reload(); } catch { } }; t.Start(); };
+    core.ProcessFailed += (o, a) => { Crashes++; BardApp.Log("Lore's face: WebView2 " + a.ProcessFailedKind + "; reloading."); pageReady = false; var t = new Timer { Interval = 2000 }; t.Tick += delegate { t.Stop(); t.Dispose(); try { web.CoreWebView2.Reload(); } catch { } }; t.Start(); };
     loaded = true;
     core.Navigate(url);
   }
