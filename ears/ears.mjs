@@ -20,8 +20,10 @@ import { join } from "node:path";
 import { oggOpus, packetSamples } from "./ogg.mjs";
 import { Music } from "./music.mjs";
 import { parseWav, toFrames } from "./speech.mjs";
+import { LocalEar, findModel, makeRecognizer, opusDecoder } from "./localear.mjs";
+import { fileURLToPath } from "node:url";
 
-export const VERSION = "1.3.0";
+export const VERSION = "1.4.0";
 const BASE = (process.env.INITIA_URL || "https://app.initia-ds.com").replace(/\/+$/, "");
 const KEY = process.env.INITIA_KEY || "";
 const DIR = process.env.EARS_DIR || join(process.env.LOCALAPPDATA || process.cwd(), "InitiaBard", "ears-data");
@@ -36,10 +38,41 @@ const log = (...a) => {
 };
 if (!KEY) { log("No Initia key (INITIA_KEY). Initia Bard starts the ears after pairing."); process.exit(2); }
 
-const S = { ws: null, adapter: null, server: null, conn: null, want: null, allow: new Set(), paused: false, clips: 0, failed: 0, state: "idle", backoff: 1000, bot: null };
+const S = { director: process.env.DIRECTOR_ID || null, ws: null, adapter: null, server: null, conn: null, want: null, allow: new Set(), paused: false, clips: 0, failed: 0, state: "idle", backoff: 1000, bot: null };
 // Initia Bard reads "@bard {...}" lines on our output; it answers by writing the audio to our input.
 const music = new Music({ log, bard: (o) => process.stdout.write("@bard " + JSON.stringify(o) + "\n"), input: (() => { try { return process.stdin; } catch { return null; } })(), stateFile: join(DIR, "audio.json"), onChange: () => report(), toInitia: (o) => toInitia(o) });
 setInterval(() => music.checkTray(), 2000);
+
+/* ---------------- the Director's track, heard locally (localear.mjs) ---------------- */
+// Loaded once; if the model or the native module is missing, Lore hears the Director through the cloud only.
+const EAR = (() => {
+  try {
+    const dir = process.env.LORE_EAR_MODEL || join(fileURLToPath(new URL(".", import.meta.url)), "model");
+    const model = findModel(dir);
+    if (!model) { log(`Local listening off: no speech model in ${dir}`); return null; }
+    const t = Date.now(), rec = makeRecognizer(model), decode = opusDecoder();
+    log(`Local listening on (${Date.now() - t} ms to load the speech model)`);
+    return { rec, decode, ear: null, clip: null };
+  } catch (e) { log("Local listening off:", e.message); return null; }
+})();
+function directorEar() {
+  if (!EAR) return null;
+  if (!EAR.ear) {
+    EAR.ear = new LocalEar(EAR.rec, {
+      onWake: (text) => log(`Heard locally: "${text.toLowerCase()}"`),
+      // The sentence is over. With "Hey Lore" in it, cut the clip now (instead of after a second of silence) and send
+      // the local words with it, so Initia can act before the cloud transcript is back.
+      onFinal: (f) => {
+        if (!f.wake) return;
+        const c = EAR.clip;
+        if (c && !c.cut) { c.local = { text: f.text, endedAt: f.endedAt, at: Date.now() }; c.finish(); }
+        else toInitia({ t: "local", text: f.text, startedAt: f.startedAt, endedAt: f.endedAt }); // the clip already went
+      },
+    });
+    setInterval(() => { try { EAR.ear.tick(); } catch (e) { log("Local listening error:", e.message); } }, 50).unref?.();
+  }
+  return EAR.ear;
+}
 
 /* ---------------- the link to Initia ---------------- */
 function connect() {
@@ -53,7 +86,7 @@ function connect() {
   ws.on("unexpected-response", (_req, res) => { log(`Initia refused the link (${res.statusCode})${res.statusCode === 401 ? ": pair Initia Bard again" : ""}`); });
 }
 const toInitia = (obj) => { try { if (S.ws?.readyState === WebSocket.OPEN) { S.ws.send(JSON.stringify(obj)); return true; } } catch {} return false; };
-function report() { toInitia({ t: "state", state: S.state, clips: S.clips, failed: S.failed, spooled: spooled().length, version: VERSION, music: music.status() }); }
+function report() { toInitia({ t: "state", state: S.state, clips: S.clips, failed: S.failed, spooled: spooled().length, version: VERSION, music: music.status(), localEar: !!EAR }); }
 setInterval(report, 15_000);
 
 function onInitia(m) {
@@ -102,6 +135,7 @@ music.onSpoken = (id) => toInitia({ t: "spoken", id: id || null });
 /* ---------------- the voice channel ---------------- */
 function join_(m) {
   S.allow = new Set((m.allow || []).map(String)); S.paused = !!m.paused;
+  if (m.director) S.director = String(m.director);
   if (m.botId || m.bot) S.bot = String(m.botId || m.bot);
   if (m.music) music.set(m.music);
   if (S.conn && S.want?.channelId === m.channelId && S.want?.session === m.session && S.state === "ready" && S.conn.state.status === VoiceConnectionStatus.Ready) { log("Already in the channel"); return report(); }
@@ -158,16 +192,22 @@ function listen(conn, userId) {
   const session = S.want.session;
   const stream = conn.receiver.subscribe(userId, { end: { behavior: EndBehaviorType.AfterSilence, duration: SILENCE_MS } });
   const packets = []; let start = 0, samples = 0, cut = false;
+  const isDirector = !!S.director && String(userId) === String(S.director);
+  const ear = isDirector ? directorEar() : null;
+  const clip = { cut: false, local: null, finish: () => finish() };
+  if (ear) EAR.clip = clip;
   const finish = () => {
-    if (cut) return; cut = true;
+    if (cut) return; cut = true; clip.cut = true;
     try { stream.destroy(); } catch {}
-    if (packets.length >= MIN_PACKETS && !S.paused) upload({ session, user: String(userId), t: start, d: Math.round(samples / 48), bytes: oggOpus(packets) });
-    // Still talking after a 30-second cut: keep going in a new clip.
-    if (samples / 48 >= MAX_CLIP_MS && conn.receiver.speaking.users.has(userId)) setTimeout(() => listen(conn, userId), 0);
+    if (packets.length >= MIN_PACKETS && !S.paused) upload({ session, user: String(userId), t: start, d: Math.round(samples / 48), bytes: oggOpus(packets), local: clip.local });
+    // Still talking after a 30-second cut, or after the local ear cut a "Hey Lore" sentence: keep going in a new clip
+    // (Discord won't announce a new start while they never stopped).
+    if ((samples / 48 >= MAX_CLIP_MS || clip.local) && conn.receiver.speaking.users.has(userId)) setTimeout(() => listen(conn, userId), 0);
   };
   stream.on("data", (p) => {
     if (!start) start = Date.now();
     packets.push(p); samples += packetSamples(p) || 960;
+    if (ear) { try { ear.feed(EAR.decode(p)); } catch (e) { /* a packet the decoder can't read: the cloud still has it */ } }
     if (samples / 48 >= MAX_CLIP_MS) finish();
   });
   stream.on("end", finish); stream.on("close", finish);
@@ -177,7 +217,9 @@ function listen(conn, userId) {
 /* ---------------- clips to Initia ---------------- */
 const clipUrl = (c) => `${BASE}/bard/ears/clip?${new URLSearchParams({ s: c.session, u: c.user, t: String(c.t), d: String(c.d) })}`;
 async function post(c) {
-  const r = await fetch(clipUrl(c), { method: "POST", headers: { Authorization: `Bearer ${KEY}`, "Content-Type": "audio/ogg", "User-Agent": `InitiaLoreEars/${VERSION}` }, body: c.bytes });
+  // Heard locally (localear.mjs): the words, and how long after the end of the sentence this clip left.
+  const local = c.local ? { "X-Local-Text": encodeURIComponent(String(c.local.text).slice(0, 400)), "X-Local-End": String(c.local.endedAt || ""), "X-Local-Sent": String(Date.now()) } : {};
+  const r = await fetch(clipUrl(c), { method: "POST", headers: { Authorization: `Bearer ${KEY}`, "Content-Type": "audio/ogg", "User-Agent": `InitiaLoreEars/${VERSION}`, ...local }, body: c.bytes });
   if (r.status === 400 || r.status === 404 || r.status === 413) { log(`Initia refused a clip (${r.status}); dropping it`); return true; }
   if (!r.ok) throw new Error(`Initia answered ${r.status}`);
   return true;

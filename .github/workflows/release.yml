@@ -27,9 +27,17 @@ jobs:
         run: |
           cd ears
           npm ci --omit=dev --no-audit --no-fund
-          node --test ogg.test.mjs music.test.mjs speech.test.mjs
+          # Lore hears the Director locally (localear.mjs): an offline English streaming model, int8 (~72 MB).
+          M=sherpa-onnx-streaming-zipformer-en-2023-06-26
+          curl -sSfL -o model.tar.bz2 "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$M.tar.bz2"
+          tar xjf model.tar.bz2 && rm model.tar.bz2
+          mkdir -p model/test_wavs
+          cp $M/*.int8.onnx $M/tokens.txt model/ && cp $M/test_wavs/0.wav model/test_wavs/
+          rm -rf "$M"
+          node --test ogg.test.mjs music.test.mjs speech.test.mjs localear.test.mjs
+          rm -rf model/test_wavs
           cp "$(command -v node)" node.exe
-          rm -f ogg.test.mjs music.test.mjs speech.test.mjs
+          rm -f ogg.test.mjs music.test.mjs speech.test.mjs localear.test.mjs
           cd ..
           powershell -NoProfile -Command "Compress-Archive -Path ears\* -DestinationPath LoreEars.zip -Force"
       - name: Version info

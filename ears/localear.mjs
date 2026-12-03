@@ -1,0 +1,99 @@
+// Lore hears the Director locally (the Director, 2026-12-03: "Lore listens to me locally for snappier response").
+//
+// Before: a clip ended only after a full second of silence, was uploaded, and only then transcribed in the cloud,
+// so "Hey Lore, you're dismissed" took 5-7 s. Now the Director's own track also runs through an offline streaming
+// recognizer on this PC (sherpa-onnx, a small English Zipformer model shipped in model/). It follows the words as
+// they're spoken, and knows the sentence ended about half a second after the Director stops. When that sentence has
+// "Hey Lore" in it, the clip is cut right there and uploaded with the local text attached: Initia acts on it at once,
+// and still transcribes the clip in the cloud (better with names) for the record and for questions.
+//
+// Only the Director's track, only while recording; nobody else's audio goes through here. If the model or the
+// native module is missing, everything works as before (cloud only).
+import { existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+export const RATE = 48000;
+export const TRAILING_MS = 550;       // the sentence ended: this much quiet after words
+const FILL_GAP_MS = 60;               // Discord sends nothing while you're quiet: feed silence after this long
+
+// Lenient on purpose: the local model is small and "Lore" comes out many ways. A false hit only cuts a clip early and
+// attaches text; Initia checks the wake words again with its own rules.
+const WAKE = /\b(?:hey|hi|hay|okay|ok)\s+(?:lore|lor|laura|lora|loar|lord|law|lower|lure|lorry|laurie|lori|lorra|lorre|lauren|floor|lor[ae]?s?)\b|\ballure\b|\bhey\s?lor/;
+export const hasWake = (text) => WAKE.test(String(text || "").toLowerCase());
+
+// The model directory shipped next to this file (or LORE_EAR_MODEL): encoder/decoder/joiner .onnx + tokens.txt.
+export function findModel(dir) {
+  if (!dir || !existsSync(join(dir, "tokens.txt"))) return null;
+  const files = readdirSync(dir);
+  const pick = (part) => files.find((f) => f.startsWith(part) && f.endsWith(".int8.onnx")) || files.find((f) => f.startsWith(part) && f.endsWith(".onnx"));
+  const encoder = pick("encoder"), decoder = pick("decoder"), joiner = pick("joiner");
+  return encoder && decoder && joiner ? { encoder: join(dir, encoder), decoder: join(dir, decoder), joiner: join(dir, joiner), tokens: join(dir, "tokens.txt") } : null;
+}
+
+export function makeRecognizer(model, { sherpa = null, threads = 2 } = {}) {
+  const lib = sherpa || require("sherpa-onnx-node");
+  return new lib.OnlineRecognizer({
+    featConfig: { sampleRate: 16000, featureDim: 80 },
+    modelConfig: { transducer: { encoder: model.encoder, decoder: model.decoder, joiner: model.joiner }, tokens: model.tokens, numThreads: threads, provider: "cpu", debug: 0 },
+    decodingMethod: "greedy_search",
+    enableEndpoint: true,
+    rule1MinTrailingSilence: 2.4,               // nothing said at all
+    rule2MinTrailingSilence: TRAILING_MS / 1000, // words, then this much quiet: the sentence is over
+    rule3MinUtteranceLength: 30,
+  });
+}
+
+// One speaker's live recognizer. feed() takes 48 kHz PCM (mono Float32), tick() fills the silences Discord leaves out
+// and checks for the end of a sentence. onWake(text) fires once per sentence as soon as "Hey Lore" is heard;
+// onFinal({ text, wake, startedAt, endedAt }) when the sentence ends.
+export class LocalEar {
+  constructor(recognizer, { onWake = () => {}, onFinal = () => {}, now = () => Date.now() } = {}) {
+    this.rec = recognizer; this.onWake = onWake; this.onFinal = onFinal; this.now = now;
+    this.stream = recognizer.createStream(); this.lastAudio = 0; this.lastFed = 0; this.startedAt = 0; this.woke = false; this.text = "";
+  }
+  feed(samples) {
+    const t = this.now();
+    if (!this.startedAt) this.startedAt = t;
+    this.fillTo(t - samples.length / (RATE / 1000)); // a gap before this packet was silence
+    this.stream.acceptWaveform({ sampleRate: RATE, samples });
+    this.lastAudio = this.lastFed = t;
+    this.step();
+  }
+  // Silence for the time since the last packet, so the recognizer sees the pause and can end the sentence.
+  fillTo(t) {
+    if (!this.lastFed || t - this.lastFed < FILL_GAP_MS) return;
+    const ms = Math.min(t - this.lastFed, 2000);
+    this.stream.acceptWaveform({ sampleRate: RATE, samples: new Float32Array(Math.round(ms * RATE / 1000)) });
+    this.lastFed = t;
+  }
+  tick() {
+    if (!this.lastAudio) return;
+    this.fillTo(this.now());
+    this.step();
+  }
+  step() {
+    while (this.rec.isReady(this.stream)) this.rec.decode(this.stream);
+    const text = this.rec.getResult(this.stream).text.trim();
+    if (text !== this.text) { this.text = text; if (!this.woke && hasWake(text)) { this.woke = true; this.onWake(text); } }
+    if (this.rec.isEndpoint(this.stream)) {
+      const out = { text: text.toLowerCase(), wake: this.woke || hasWake(text), startedAt: this.startedAt, endedAt: this.lastAudio };
+      this.rec.reset(this.stream);
+      this.text = ""; this.woke = false; this.startedAt = 0;
+      this.lastAudio = 0; // stop ticking until the next word (feed() fills the gap then)
+      if (out.text) this.onFinal(out);
+    }
+  }
+}
+
+// Discord's Opus packets -> 48 kHz mono Float32, for the recognizer.
+export function opusDecoder(OpusScript = require("opusscript")) {
+  const dec = new OpusScript(RATE, 2, OpusScript.Application.VOIP);
+  return (packet) => {
+    const pcm = dec.decode(packet); // s16le, stereo interleaved
+    const n = pcm.length / 4, out = new Float32Array(n);
+    for (let i = 0; i < n; i++) out[i] = (pcm.readInt16LE(i * 4) + pcm.readInt16LE(i * 4 + 2)) / 65536;
+    return out;
+  };
+}
