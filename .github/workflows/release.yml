@@ -27,6 +27,17 @@ jobs:
         run: |
           cd ears
           npm ci --omit=dev --no-audit --no-fund
+          # Windows 11 has its own onnxruntime.dll (1.17) that wins over sherpa-onnx's 1.28 even when ours sits next to
+          # node.exe (ears 1.7.2 on the Director's PC: "requested API version [28] ... Current ORT Version is: 1.17.1").
+          # So ours gets a name nobody else uses: onnxrt_lore.dll (same length), and sherpa-onnx-c-api.dll, the only
+          # file that imports it, is patched to ask for that name.
+          node -e '
+            const fs = require("fs"), d = "node_modules/sherpa-onnx-win-x64/";
+            fs.copyFileSync(d + "onnxruntime.dll", d + "onnxrt_lore.dll");
+            const f = d + "sherpa-onnx-c-api.dll", b = fs.readFileSync(f), from = Buffer.from("onnxruntime.dll"), to = Buffer.from("onnxrt_lore.dll");
+            let n = 0; for (let i = b.indexOf(from); i >= 0; i = b.indexOf(from, i + 1)) { to.copy(b, i); n++; }
+            if (n !== 1) throw new Error("expected one onnxruntime.dll import in sherpa-onnx-c-api.dll, found " + n);
+            fs.writeFileSync(f, b); console.log("sherpa-onnx now loads onnxrt_lore.dll");'
           # Lore hears the Director locally (localear.mjs): an offline English streaming model, int8 (~72 MB).
           M=sherpa-onnx-streaming-zipformer-en-2023-06-26
           curl -sSfL -o model.tar.bz2 "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$M.tar.bz2"
@@ -50,7 +61,7 @@ jobs:
           # System32, and Node's DLL search finds the app's folder before System32 but not the addon's own folder,
           # so without this the ears crash at start ("requested API version [28] is not available ... 1.17.1").
           cp node_modules/sherpa-onnx-win-x64/*.dll .
-          test -f onnxruntime.dll && test -f sherpa-onnx-c-api.dll
+          test -f onnxrt_lore.dll && test -f sherpa-onnx-c-api.dll
           rm -f ogg.test.mjs music.test.mjs speech.test.mjs localear.test.mjs deck.test.mjs mic.test.mjs
           cd ..
           powershell -NoProfile -Command "Compress-Archive -Path ears\* -DestinationPath LoreEars.zip -Force"
