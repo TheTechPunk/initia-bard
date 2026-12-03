@@ -12,6 +12,6 @@ if "%BARD_BUILD%"=="" set BARD_BUILD=0
   /resource:icon\initia-bard-green.ico,initia-bard-green.ico /resource:icon\initia-bard-amber.ico,initia-bard-amber.ico ^
   /resource:icon\initia-bard-red.ico,initia-bard-red.ico /resource:icon\initia-bard-grey.ico,initia-bard-grey.ico ^
   /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:System.Security.dll /r:System.Core.dll /r:System.Net.Http.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll ^
-  App.cs Initia.cs PocketBard.cs PbBridge.cs Setup.cs Updater.cs Reports.cs CodexMod.cs Ears.cs Audio.cs BuildInfo.cs
+  App.cs Initia.cs PocketBard.cs PbBridge.cs Setup.cs Updater.cs Reports.cs CodexMod.cs Ears.cs Audio.cs LocalApi.cs Deck.cs BuildInfo.cs
 if errorlevel 1 exit /b 1
 echo Built %~dp0InitiaBard.exe (build %BARD_BUILD%)

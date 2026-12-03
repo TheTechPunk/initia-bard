@@ -61,8 +61,8 @@ export function makeRecognizer(model, { sherpa = null, threads = 2 } = {}) {
 // onReady(text) when a bare "Hey Lore" is followed by a pause (the ready beep); onFinal({ text, wake, startedAt,
 // endedAt, primed?, wakeOnly? }) when the sentence ends (wakeOnly: "Hey Lore" and then nothing for PRIMED_MS).
 export class LocalEar {
-  constructor(recognizer, { onWake = () => {}, onReady = () => {}, onFinal = () => {}, now = () => Date.now() } = {}) {
-    this.rec = recognizer; this.onWake = onWake; this.onReady = onReady; this.onFinal = onFinal; this.now = now;
+  constructor(recognizer, { onWake = () => {}, onReady = () => {}, onFinal = () => {}, onExpire = () => {}, now = () => Date.now() } = {}) {
+    this.rec = recognizer; this.onWake = onWake; this.onReady = onReady; this.onFinal = onFinal; this.onExpire = onExpire; this.now = now;
     this.readied = false; this.primed = null;
     this.stream = recognizer.createStream(); this.lastAudio = 0; this.lastFed = 0; this.startedAt = 0; this.woke = false; this.text = "";
   }
@@ -81,12 +81,24 @@ export class LocalEar {
     this.stream.acceptWaveform({ sampleRate: RATE, samples: new Float32Array(Math.round(ms * RATE / 1000)) });
     this.lastFed = t;
   }
+  // The Stream Deck (Lore Local API, deck.mjs): a tap on the Lore key primes the ear as if "Hey Lore" had been said, so
+  // the next sentence (within ms) is the order. note: the Mark key; the next sentence (within ms) is a spoken note,
+  // never an order. Nothing said in time: the window closes quietly (onExpire), with no bare "Hey Lore" sent.
+  prime({ ms = PRIMED_MS, note = false } = {}) {
+    const t = this.now();
+    // Talking already when the Mark key is pressed: that sentence is the note.
+    if (note && this.lastAudio && this.text) { this.noteNow = true; return; }
+    this.primed = { at: t, startedAt: t, endedAt: t, tap: true, note, ms };
+  }
+  cancel() { const had = !!this.primed; this.primed = null; this.noteNow = false; return had; }
+  get primedMs() { return this.primed?.ms || PRIMED_MS; }
   tick() {
     const now = this.now();
     // Primed, and the order never came: hand over the bare "Hey Lore" (the cloud path waits for the next line).
-    if (this.primed && !this.lastAudio && now - this.primed.at > PRIMED_MS) {
+    if (this.primed && !this.lastAudio && now - this.primed.at > this.primedMs) {
       const p = this.primed; this.primed = null;
-      this.onFinal({ text: "hey lore", wake: true, wakeOnly: true, startedAt: p.startedAt, endedAt: p.endedAt });
+      if (p.tap) this.onExpire(p);
+      else this.onFinal({ text: "hey lore", wake: true, wakeOnly: true, startedAt: p.startedAt, endedAt: p.endedAt });
     }
     if (!this.lastAudio) return;
     this.fillTo(now);
@@ -104,9 +116,20 @@ export class LocalEar {
       this.text = ""; this.woke = false; this.startedAt = 0; this.readied = false;
       this.lastAudio = 0; // stop ticking until the next word (feed() fills the gap then)
       if (!out.text) return;
+      // A spoken note after the Mark key: the words as said, never an order.
+      if (this.noteNow || this.primed?.note) {
+        const p = this.primed; this.primed = null; this.noteNow = false;
+        this.onFinal({ ...out, wake: false, note: true, ...(p ? { startedAt: Math.min(out.startedAt || p.startedAt, p.startedAt) } : {}) });
+        return;
+      }
       // A bare "Hey Lore": beep (if the pause didn't already), and the next sentence is the order.
       if (wakeOnly(out.text)) { if (!readied) this.onReady(out.text); this.primed = { at: this.now(), startedAt: out.startedAt, endedAt: out.endedAt }; return; }
-      if (this.primed) { out.text = `hey lore ${out.text}`; out.wake = true; out.primed = true; out.startedAt = this.primed.startedAt; this.primed = null; }
+      if (this.primed) {
+        if (!hasWake(out.text)) out.text = `hey lore ${out.text}`;
+        out.wake = true; out.primed = true; out.startedAt = this.primed.startedAt;
+        if (this.primed.tap) out.tap = true;
+        this.primed = null;
+      }
       this.onFinal(out);
     }
   }

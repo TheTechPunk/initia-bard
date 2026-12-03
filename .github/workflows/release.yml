@@ -34,12 +34,21 @@ jobs:
           mkdir -p model/test_wavs
           cp $M/*.int8.onnx $M/tokens.txt model/ && cp $M/test_wavs/0.wav model/test_wavs/
           rm -rf "$M"
-          node --test ogg.test.mjs music.test.mjs speech.test.mjs localear.test.mjs
+          node --test ogg.test.mjs music.test.mjs speech.test.mjs localear.test.mjs deck.test.mjs
           rm -rf model/test_wavs
           cp "$(command -v node)" node.exe
-          rm -f ogg.test.mjs music.test.mjs speech.test.mjs localear.test.mjs
+          rm -f ogg.test.mjs music.test.mjs speech.test.mjs localear.test.mjs deck.test.mjs
           cd ..
           powershell -NoProfile -Command "Compress-Archive -Path ears\* -DestinationPath LoreEars.zip -Force"
+      # Lore's Stream Deck keys (streamdeck/, LOCAL_API.md): the plugin the Director double-clicks to install.
+      - name: Build the Stream Deck plugin
+        shell: bash
+        run: |
+          cd streamdeck
+          npm ci --no-audit --no-fund
+          npm test
+          npm run pack
+          cp dist/com.initia.lore.streamDeckPlugin ../InitiaLore.streamDeckPlugin
       - name: Version info
         shell: bash
         run: |
@@ -56,6 +65,7 @@ jobs:
           path: |
             InitiaBard.exe
             LoreEars.zip
+            InitiaLore.streamDeckPlugin
             version.json
       - name: Publish release
         if: github.ref == 'refs/heads/main'
@@ -64,5 +74,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete initia-bard-latest --yes --cleanup-tag || true
-          gh release create initia-bard-latest InitiaBard.exe LoreEars.zip version.json \
-            --title "Initia Bard 2.1.$BARD_BUILD" --notes "Built from ${GITHUB_SHA::7}. Download InitiaBard.exe and run it. Installed copies update themselves within 6 hours." --latest
+          gh release create initia-bard-latest InitiaBard.exe LoreEars.zip InitiaLore.streamDeckPlugin version.json \
+            --title "Initia Bard 2.1.$BARD_BUILD" --notes "Built from ${GITHUB_SHA::7}. Download InitiaBard.exe and run it. Installed copies update themselves within 6 hours. Stream Deck: double-click InitiaLore.streamDeckPlugin to install Lore's keys." --latest

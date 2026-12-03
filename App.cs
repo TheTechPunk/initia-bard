@@ -32,7 +32,7 @@ static class Program {
   }
 }
 
-class BardApp : ApplicationContext {
+partial class BardApp : ApplicationContext {
   BardSettings settings;
   readonly NotifyIcon tray = new NotifyIcon();
   readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
@@ -69,6 +69,7 @@ class BardApp : ApplicationContext {
     // By hand: Initia Bard itself, then Lore's ears (a new ears release comes without a new Initia Bard sometimes).
     updateItem.Click += async delegate { await CheckUpdate(true); if (initia != null) await Ears.Ensure(settings.url, Setup.Unprotect(settings.deviceKey)); };
     menu.Items.Add(updateItem);
+    AddDeckMenu(menu);
     menu.Items.Add("Open log", null, delegate { try { Process.Start("notepad.exe", "\"" + Setup.LogFile + "\""); } catch { } });
     menu.Items.Add(new ToolStripSeparator());
     // Lore's music: which recording device (the virtual cable Pocket Bard plays into) Lore streams to the voice channel.
@@ -78,7 +79,7 @@ class BardApp : ApplicationContext {
     menu.Items.Add(musicItem);
     menu.Items.Add("Open Lore's ears log (table recording)", null, delegate { try { Process.Start("notepad.exe", "\"" + Ears.LogFile + "\""); } catch { } });
     menu.Items.Add(new ToolStripSeparator());
-    menu.Items.Add("Quit", null, delegate { tray.Visible = false; timer.Stop(); Ears.Stop(); ExitThread(); });
+    menu.Items.Add("Quit", null, delegate { tray.Visible = false; timer.Stop(); StopDeck(); Ears.Stop(); ExitThread(); });
     tray.ContextMenuStrip = menu;
     tray.DoubleClick += delegate { OpenSetup(); };
     SetIcon("grey", "Initia Bard: starting");
@@ -123,6 +124,7 @@ class BardApp : ApplicationContext {
     updateTimer.Start();
     // Lore at the table: the voice recorder runs whenever Initia Bard does (Ears.cs). It idles until a game starts.
     var _ears = Ears.Ensure(settings.url, Setup.Unprotect(settings.deviceKey));
+    if (settings.localApi) StartDeck();
   }
 
   void OpenSetup() {
@@ -143,11 +145,13 @@ class BardApp : ApplicationContext {
         lastRead = DateTime.Now;
       }
       var body = Initia.D("accept", hwnd != 0 && !pauseItem.Checked, "now", now != null ? now.ToJson() : null);
+      if (DeckOn) body["deck"] = true;
       var list = string.Join("|", PocketBard.SceneList);
       if (list != "" && (list != sentScenes || (DateTime.Now - lastScenes).TotalMinutes >= 10)) { body["scenes"] = PocketBard.SceneList.ToList(); sentScenes = list; lastScenes = DateTime.Now; }
       var r = await initia.Poll(body);
       if (failures > 0) timer.Interval = Math.Max(1, settings.pollSeconds) * 1000;
       failures = 0; warnedOffline = false;
+      OnPollDeck(r);
       if (pendingCatalog != null) { var c = pendingCatalog; pendingCatalog = null; await SendCatalog(c); }
       else if (r.ContainsKey("needCatalog") && Equals(r["needCatalog"], true) && !catalogAsked) { catalogAsked = true; OfferSavedCatalog(); }
       await SendSounds(r.ContainsKey("needSounds") && Equals(r["needSounds"], true));
@@ -166,7 +170,7 @@ class BardApp : ApplicationContext {
       if (e.Status == 401) { Problem("Not paired any more: open Setup and pair again."); timer.Stop(); }
       else Backoff(e.Message);
     } catch (Exception e) { Backoff(e.Message); }
-    finally { busy = false; }
+    finally { busy = false; PushDeck(); }
   }
 
   async Task RunCue(Dictionary<string, object> cue) {
@@ -181,16 +185,20 @@ class BardApp : ApplicationContext {
     var done = Initia.D("id", cue["id"]);
     try {
       var sw = Stopwatch.StartNew();
+      cueRunning = true; PushDeck();
       now = PocketBard.Switch(scene, state, variation, amb); lastRead = DateTime.Now;
+      pbStuckAt = DateTime.MinValue;
       Log("  done in " + sw.ElapsedMilliseconds + " ms: now " + now.scene + " / " + now.state + (PocketBard.LastNote != null ? " (" + PocketBard.LastNote + ")" : ""));
       done["ok"] = true; done["now"] = now.ToJson();
       if (PocketBard.LastNote != null) done["note"] = PocketBard.LastNote;
     } catch (Exception e) {
       Log("  failed: " + e.Message);
+      pbStuckAt = DateTime.Now;
       Reports.Add("pb-switch-failed", e, new Dictionary<string, string> { { "scene", scene }, { "state", state }, { "source", src }, { "pb_scene", now != null ? now.scene : null }, { "pb_running", now != null ? now.running.ToString() : null } });
       done["ok"] = false; done["error"] = e.Message;
       tray.ShowBalloonTip(4000, "Initia Bard", "Couldn't play " + (scene ?? state) + ": " + e.Message, ToolTipIcon.Warning);
     }
+    cueRunning = false; pbPendingUntil = DateTime.MinValue; PushDeck();
     await initia.Done(done);
   }
 
@@ -265,7 +273,7 @@ class BardApp : ApplicationContext {
         return;
       }
       Log("Restarting as " + u.version + ".");
-      tray.Visible = false; Ears.Stop(); ExitThread();
+      tray.Visible = false; StopDeck(); Ears.Stop(); ExitThread();
     } catch (Exception e) {
       Log("Update check failed: " + e.Message);
       var ie = e as InitiaException;
