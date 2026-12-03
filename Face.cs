@@ -384,8 +384,10 @@ static class FaceDemo {
       quit.Stop();
       try {
         var r = w.ScreenRect();
-        using (var bmp = new Bitmap(wa.Width, wa.Height)) {
-          using (var g = Graphics.FromImage(bmp)) g.CopyFromScreen(wa.Left, wa.Top, 0, 0, bmp.Size);
+        // The bottom-right corner, where the face lives (small enough to read back from the build's log).
+        int cw = Math.Min(560, wa.Width), ch = Math.Min(160, wa.Height);
+        using (var bmp = new Bitmap(cw, ch)) {
+          using (var g = Graphics.FromImage(bmp)) g.CopyFromScreen(wa.Right - cw, wa.Bottom - ch, 0, 0, bmp.Size);
           bmp.Save(shot, System.Drawing.Imaging.ImageFormat.Png);
         }
         log.Add("window " + r);

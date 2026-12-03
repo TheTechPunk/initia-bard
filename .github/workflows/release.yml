@@ -60,8 +60,10 @@ jobs:
           $p = Start-Process .\InitiaBard.exe -ArgumentList '--face-demo','http://127.0.0.1:8799',"$PWD\face-demo.png" -PassThru
           if (-not $p.WaitForExit(60000)) { $p.Kill(); "face demo timed out" }
           Stop-Process $srv -ErrorAction SilentlyContinue
-          Get-Content face-demo.png.txt -ErrorAction SilentlyContinue
-          Get-Content facedemo\requests.log -ErrorAction SilentlyContinue
+          # As annotations, so the results can be read without downloading the artifact.
+          foreach ($l in (Get-Content face-demo.png.txt -ErrorAction SilentlyContinue)) { "::notice title=face host::$l" }
+          foreach ($l in (Get-Content facedemo\requests.log -ErrorAction SilentlyContinue)) { "::notice title=face page request::$l" }
+          if (Test-Path face-demo.png) { "::notice title=face-demo.png base64::" + [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\face-demo.png")) }
           if (-not (Test-Path face-demo.png)) { throw "no screenshot" }
       - uses: actions/upload-artifact@v4
         if: always()
