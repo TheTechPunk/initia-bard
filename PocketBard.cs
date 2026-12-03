@@ -125,10 +125,23 @@ public static class PocketBard {
     throw new Exception("Pocket Bard did not respond to the Back button after 3 tries (" + diag + ")");
   }
 
-  // The library list is windowed: a tile below the fold isn't in the tree. Tick filter chips until the tile shows,
-  // then click it with them still on and untick them afterwards (the caller does). The scene's own tags from the
-  // last library scan go first, rarest first, so one or two chips narrow the list to a handful; then every chip.
+  // The library list is windowed: a tile below the fold isn't in the tree, and the filter chips scroll away with it.
+  // 1. If the chip row isn't on screen, the library is scrolled: Discover then Library brings it back to the top.
+  // 2. Tick the scene's own tags from the last library scan (exact chip names), rarest first, up to two (chips AND,
+  //    so two narrow the list to a handful). The caller unticks them after the click.
+  // No more ticking every chip in turn (the Director watched it "futz around the filters", 3 Dec 2026).
   static List<string> RevealTile(string scene, long hwnd) {
+    if (Chips().Count == 0) {
+      var disc = Key("page tab|Discover"); var lib = Key("page tab|Library");
+      if (disc != null && lib != null) {
+        try { Press(disc, "the Discover tab", hwnd, () => Key("page tab|Discover") != null && Key("page tab|Discover").States.Contains("selected")); } catch { }
+        lib = Key("page tab|Library");
+        if (lib != null) try { Press(lib, "the Library tab", hwnd, () => Tiles().Count > 0); } catch { }
+        var tab = Key("page tab|Scenes");
+        if (tab != null && !tab.States.Contains("selected")) try { Press(tab, "the Scenes tab", hwnd, () => Tiles().Count > 0); } catch { }
+        if (Tiles().Any(t => t.Name == scene)) return new List<string>();
+      }
+    }
     var on = new List<string>();
     foreach (var tag in SceneTags(scene)) {
       if (Key("check box|" + tag) == null) continue;
@@ -136,16 +149,18 @@ public static class PocketBard {
       if (Tiles().Any(t => t.Name == scene)) return on;
       if (on.Count >= 2) break;
     }
-    foreach (var c in on.ToList()) { try { ToggleChip(c, hwnd); } catch { } on.Remove(c); }
-    foreach (var chip in Chips()) {
-      try { ToggleChip(chip, hwnd); } catch { continue; }
-      if (Tiles().Any(t => t.Name == scene)) return new List<string> { chip };
-      ToggleChip(chip, hwnd);
-    }
+    ClearChips(hwnd);
     return null;
   }
+
   // The scene's Pocket Bard tags from pb-catalog.json (Re-scan), rarest across the library first.
+  // Tags Initia sent with the cue (its library catalogue), used when this PC has no saved scan.
+  public static List<string> CueTags;
   static List<string> SceneTags(string scene) {
+    var saved = SavedTags(scene);
+    return saved.Count > 0 ? saved : (CueTags ?? new List<string>());
+  }
+  static List<string> SavedTags(string scene) {
     try {
       var file = System.IO.Path.Combine(Setup.Home, "pb-catalog.json");
       if (!System.IO.File.Exists(file)) return new List<string>();

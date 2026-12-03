@@ -175,6 +175,8 @@ class BardApp : ApplicationContext {
     var ad = cue.ContainsKey("ambience") ? cue["ambience"] as Dictionary<string, object> : null;
     if (ad != null) { amb = new Dictionary<string, int>(); foreach (var kv in ad) { int lv; if (int.TryParse(Convert.ToString(kv.Value), out lv)) amb[kv.Key] = Math.Max(0, Math.Min(3, lv)); } }
     Log("Cue " + Initia.S(cue, "id") + " from " + src + ": scene=" + scene + " state=" + state + (variation != null ? " variation=" + variation : "") + (amb != null ? " ambience=" + string.Join(",", amb.Select(kv => kv.Key + ":" + kv.Value)) : ""));
+    var tl = cue.ContainsKey("tags") ? cue["tags"] as System.Collections.IEnumerable : null;
+    PocketBard.CueTags = tl != null && !(tl is string) ? tl.OfType<string>().ToList() : null;
     var done = Initia.D("id", cue["id"]);
     try {
       var sw = Stopwatch.StartNew();
