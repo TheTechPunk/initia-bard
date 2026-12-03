@@ -87,7 +87,7 @@ partial class BardApp : ApplicationContext {
     Log(Brand.Name + " " + Initia.Version + " started" + (Installer.RunningInstalled ? " (installed)." : " from " + Installer.Self + "."));
     // Installed: keep Settings › Apps showing the version that runs now (it changes with every self-update).
     if (Installer.RunningInstalled) try { Installer.Register(); } catch (Exception e) { Log("Couldn't refresh the Settings › Apps entry: " + e.Message); }
-    // Right-click: quick commands first; settings live in Config (Config.cs), the old submenu with Shift held.
+    // Right-click: quick commands first; settings under Settings (until the Config tab is final).
     var menu = new ContextMenuStrip();
     menu.Items.Add(statusItem);
     menu.Items.Add(new ToolStripSeparator());
@@ -132,9 +132,7 @@ partial class BardApp : ApplicationContext {
     sm.Items.Add("Import config...", null, delegate { if (ConfigTransfer.ImportWithDialog(null)) Restart(); });
     if (Brand.IsLore) sm.Items.Add("Go back to Initia Bard", null, delegate { if (Handover.BackToInitiaBard()) { Quit(); try { Process.Start(new ProcessStartInfo(Handover.InitiaBardExe, "--handover") { UseShellExecute = false }); } catch (Exception e) { Log("Couldn't start Initia Bard: " + e.Message); } } });
     AddInstallMenu(sm);
-    menu.Items.Add("Config...", null, delegate { ShowConfig(); });
-    // The old settings stay one Shift away (right-click with Shift held), for when Initia's Config page can't load.
-    settingsItem.Text = "Settings (offline)";
+    // Settings stay here until the Config tab is final (Director, 2026-12-03); then a single "Config..." replaces them.
     menu.Items.Add(settingsItem);
     menu.Items.Add(new ToolStripSeparator());
     updateItem.Text = "Check for updates (now " + Initia.Version + ")";
@@ -148,7 +146,6 @@ partial class BardApp : ApplicationContext {
       askItem.ShortcutKeyDisplayString = FaceOn && hkQuick ? "Ctrl+Space" : null;
       undoItem.ShortcutKeyDisplayString = FaceOn && hkUndo ? "Ctrl+Alt+Z" : null;
       muteItem.Checked = LorePaused;
-      settingsItem.Visible = (Control.ModifierKeys & Keys.Shift) != 0;
     };
     tray.ContextMenuStrip = menu;
     tray.DoubleClick += delegate { OpenSetup(); };
