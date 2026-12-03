@@ -60,6 +60,8 @@ public class Initia {
   // Stream Deck keys (Deck.cs, LOCAL_API.md): silent music and combat (initia src/deck.js), marks and undo (src/lorenotes).
   public Task<Dictionary<string, object>> Deck(Dictionary<string, object> body) { body["version"] = Version; body["source"] = "deck"; return SendAsync("POST", "/bard/deck", body); }
   public Task<Dictionary<string, object>> LoreMark(Dictionary<string, object> body) { return SendAsync("POST", "/bard/lore/mark", body); }
+  // Off the record (the same as /listen pause in Discord): {on: true|false} -> {ok, paused}.
+  public Task<Dictionary<string, object>> LorePause(bool on) { return SendAsync("POST", "/bard/lore/pause", D("on", on)); }
   public Task<Dictionary<string, object>> LoreMarks() { return SendAsync("GET", "/bard/lore/marks", null); }
   // Lore's face (Face.cs): "the desktop app is running", every 30 s (initia src/desktop.js; fresh for 90 s).
   public Task<Dictionary<string, object>> Presence(Dictionary<string, object> body) { return SendAsync("POST", "/bard/lore/presence", body); }

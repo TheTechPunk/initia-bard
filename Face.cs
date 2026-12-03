@@ -52,7 +52,7 @@ partial class BardApp {
   // From Lore's ears (Deck.cs OnEarsState): the Director is talking now, and the words heard so far.
   internal bool? earsTalking; internal DateTime earsTalkingAt; internal string earsHeard;
 
-  void AddFaceMenu(ContextMenuStrip menu) {
+  void AddFaceMenu(ToolStrip menu) {
     facePrefs = FacePrefs.Load();
     faceItem.Checked = facePrefs.on;
     faceItem.ToolTipText = "Lore's floating face: Ctrl+Space to ask or note, Ctrl+Alt+Z to undo, click for chat.";
