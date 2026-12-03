@@ -11,7 +11,7 @@ public static class Brand {
   public const bool IsLore = true;
   public const string Name = "Lore Desktop";
   public const string ExeFile = "Lore.exe";
-  public const int Major = 1, Minor = 0;
+  public const int Major = 2, Minor = 0;
   public const string ReleaseTag = "lore-desktop-latest";
   public const string RunValue = "Lore Desktop";
   public const string InstallFolder = "Lore Desktop";

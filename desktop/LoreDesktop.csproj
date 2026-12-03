@@ -16,8 +16,8 @@
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <ApplicationIcon>..\icon\lore-desktop.ico</ApplicationIcon>
     <LoreBuild Condition="'$(LoreBuild)' == ''">0</LoreBuild>
-    <Version>1.0.$(LoreBuild)</Version>
-    <FileVersion>1.0.$(LoreBuild).0</FileVersion>
+    <Version>2.0.$(LoreBuild)</Version>
+    <FileVersion>2.0.$(LoreBuild).0</FileVersion>
     <Product>Lore Desktop</Product>
     <Company>Initia</Company>
     <AssemblyTitle>Lore Desktop</AssemblyTitle>
