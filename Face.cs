@@ -42,6 +42,9 @@ partial class BardApp {
   FacePrefs facePrefs;
   readonly ToolStripMenuItem faceItem = new ToolStripMenuItem("Lore's face");
   FaceWindow faceWin, quickWin, chatWin;
+  // The face itself, drawn by Bard with true transparency (FaceGlyph.cs) from the page's frames. Older Initia pages
+  // never send a frame, and then the page draws the face in its own (clipped) window as before.
+  FaceGlyph glyph; float glyphX, glyphY; bool glyphReady;
   Hotkeys hotkeys; bool hkQuick, hkUndo;
   readonly System.Windows.Forms.Timer faceTimer = new System.Windows.Forms.Timer { Interval = 400 };
   readonly System.Windows.Forms.Timer dragTimer = new System.Windows.Forms.Timer { Interval = 10 };
@@ -92,6 +95,10 @@ partial class BardApp {
     foreach (var w in new[] { faceWin, quickWin, chatWin }) w.Message += OnFaceMessage;
     quickWin.Deactivate += delegate { if (quickWin.Visible) quickWin.Hide(); };
     chatWin.TopMost = facePrefs.chatPinned;
+    glyph = new FaceGlyph(); glyph.Create(); glyphReady = false;
+    glyph.Clicked += delegate { if (chatWin != null && chatWin.Visible && chatWin.ContainsFocus) HideChat(); else ShowChat(); };
+    glyph.DragStarted += delegate { BeginDrag(); };
+    glyph.MenuWanted += delegate { ShowFaceMenu(); };
     await faceWin.Start(profile);
     await quickWin.Start(profile);
     await chatWin.Start(profile);
@@ -125,6 +132,8 @@ partial class BardApp {
   void CloseFaceWindows() {
     foreach (var w in new[] { faceWin, quickWin, chatWin }) if (w != null) try { w.Quitting = true; w.Close(); w.Dispose(); } catch { }
     faceWin = quickWin = chatWin = null;
+    if (glyph != null) try { glyph.Close(); glyph.Dispose(); } catch { }
+    glyph = null; glyphReady = false;
   }
   bool FaceOn { get { return faceWin != null; } }
 
@@ -154,8 +163,10 @@ partial class BardApp {
   void ReshapeFace() {
     if (faceWin == null || dragging) return;
     IntPtr rgn;
-    var b = faceWin.Shape(new List<FaceShape>(lastShapes), FaceAnchor(), out rgn, faceScale);
+    var a = FaceAnchor();
+    var b = faceWin.Shape(new List<FaceShape>(lastShapes), a, out rgn, faceScale, glyphReady);
     faceWin.ApplyShape(b, rgn);
+    PlaceGlyph(a, null);
   }
   // The page's own devicePixelRatio: how many screen pixels one of its CSS pixels really takes. Windows' DPI for the
   // window can differ from it (text size, WebView2 zoom, a DPI-unaware process), and then the clip region missed the
@@ -174,22 +185,45 @@ partial class BardApp {
   static float Num(Dictionary<string, object> d, string k) { object v; if (!d.TryGetValue(k, out v) || v == null) return 0; try { return Convert.ToSingle(v); } catch { return 0; } }
 
   // Dragging the face: follow the mouse until the button comes up (the page saw the press; capture is the browser's).
+  // The anchor (the bottom-right corner of everything the face shows) follows the mouse; both windows move with it.
   void BeginDrag() {
     if (faceWin == null) return;
-    var c = Native.Cursor(); var r = faceWin.ScreenRect();
-    dragOffset = new Point(r.Right - c.X, r.Bottom - c.Y);
+    var c = Native.Cursor(); var a = FaceAnchor();
+    dragOffset = new Point(a.X - c.X, a.Y - c.Y);
     dragging = true; dragTimer.Start();
   }
   void DragTick() {
     if (faceWin == null) { dragTimer.Stop(); dragging = false; return; }
-    var c = Native.Cursor(); var r = faceWin.ScreenRect();
-    faceWin.Place(new Rectangle(c.X + dragOffset.X - r.Width, c.Y + dragOffset.Y - r.Height, r.Width, r.Height), false);
+    var c = Native.Cursor(); var a = new Point(c.X + dragOffset.X, c.Y + dragOffset.Y);
+    var r = faceWin.ScreenRect();
+    faceWin.Place(new Rectangle(a.X - r.Width, a.Y - r.Height, r.Width, r.Height), false);
+    PlaceGlyph(a, null);
     if ((Native.GetAsyncKeyState(0x01) & 0x8000) == 0) {
       dragTimer.Stop(); dragging = false;
-      var e = faceWin.ScreenRect();
-      facePrefs.right = e.Right; facePrefs.bottom = e.Bottom; facePrefs.Save();
+      facePrefs.right = a.X; facePrefs.bottom = a.Y; facePrefs.Save();
       ReshapeFace(); RestoreFocus();
     }
+  }
+  // A frame from the page: PNG, and its bottom-right corner's offset from the anchor in CSS px.
+  void OnFaceFrame(Dictionary<string, object> m) {
+    if (glyph == null || faceWin == null) return;
+    byte[] png;
+    try { png = Convert.FromBase64String(Initia.S(m, "png") ?? ""); } catch { return; }
+    if (png.Length == 0 || png.Length > 2 * 1024 * 1024) return;
+    float sc = Num(m, "scale"); if (sc >= 0.5f && sc <= 4f) faceScale = sc;
+    glyphX = Num(m, "x"); glyphY = Num(m, "y");
+    bool first = !glyphReady; glyphReady = true;
+    try { PlaceGlyph(dragging ? DragAnchor() : FaceAnchor(), png); } catch (Exception e) { Log("Lore's face: frame failed: " + e.Message); }
+    if (first) { Log("Lore's face: drawn by Bard with true transparency."); ReshapeFace(); }
+  }
+  Point DragAnchor() { var c = Native.Cursor(); return new Point(c.X + dragOffset.X, c.Y + dragOffset.Y); }
+  void PlaceGlyph(Point a, byte[] png) {
+    if (glyph == null || !glyphReady) return;
+    float s = faceScale > 0 ? faceScale : (faceWin != null ? faceWin.DpiScale : 1f);
+    var br = new Point(a.X - (int)Math.Round(glyphX * s), a.Y - (int)Math.Round(glyphY * s));
+    if (png != null) glyph.SetFrame(png, br); else glyph.MoveTo(br);
+    bool show = faceWin != null && faceWin.Visible && glyph.HasFrame;
+    if (show) glyph.ShowGlyph(); else if (glyph.Visible) glyph.Hide();
   }
 
   // ---- the quick bar, the chat ----
@@ -244,6 +278,7 @@ partial class BardApp {
       case "layout": if (from == faceWin) { faceScale = PageScale(m); ApplyFaceLayout(m.ContainsKey("rects") ? m["rects"] : null); } break;
       case "open": if (Initia.S(m, "what") == "chat") { if (chatWin != null && chatWin.Visible && chatWin.ContainsFocus) HideChat(); else ShowChat(); } break;
       case "drag": if (from == faceWin) BeginDrag(); break;
+      case "faceFrame": if (from == faceWin) OnFaceFrame(m); break;
       case "menu": ShowFaceMenu(); break;
       case "refocus": RestoreFocus(); break;
       case "cmd": { var id = Initia.S(m, "id"); var _ = FaceCmd(Initia.S(m, "cmd"), from, id); break; }
@@ -330,7 +365,8 @@ partial class BardApp {
     if (fg != IntPtr.Zero && !Ours(fg)) { lastForeign = fg; fgApp = AppOf(fg); }
     if (!faceWin.Visible && DateTime.Now >= hiddenUntil && !dragging) { using (new DpiScope()) faceWin.Show(); ReshapeFace(); }
     if ((DateTime.Now - lastProcScan).TotalSeconds >= 5) { lastProcScan = DateTime.Now; ScanProcesses(); }
-    if ((DateTime.Now - lastTopmost).TotalSeconds >= 3) { lastTopmost = DateTime.Now; faceWin.KeepOnTop(); }
+    if ((DateTime.Now - lastTopmost).TotalSeconds >= 3) { lastTopmost = DateTime.Now; faceWin.KeepOnTop(); if (glyph != null) glyph.KeepOnTop(); }
+    if (glyph != null && glyphReady && !dragging) { bool show = faceWin.Visible; if (show && !glyph.Visible) glyph.ShowGlyph(); else if (!show && glyph.Visible) glyph.Hide(); }
     PushFace(false);
     if ((DateTime.Now - lastPresence).TotalSeconds >= 30) { lastPresence = DateTime.Now; var _ = Presence(); }
   }
@@ -361,6 +397,7 @@ partial class BardApp {
     var lore = s["lore"] as Dictionary<string, object>;
     if (lore != null) { lore["talking"] = Talking; lore["heard"] = EarsFace() == "listening" ? earsHeard : null; }
     s["fg"] = fgApp;
+    s["nativeFace"] = true; // Bard draws the face (FaceGlyph.cs); the page sends frames
     s["pinned"] = chatWin != null && chatWin.TopMost;
     s["local"] = Initia.D("pb", now != null && now.running, "codex", codexRunning, "ears", Ears.Running, "api", DeckOn, "hotkeys", hkQuick && hkUndo);
     var json = new JavaScriptSerializer().Serialize(s);
@@ -388,16 +425,28 @@ static class FaceDemo {
   static void Show(string origin, string shot) {
     var log = new List<string>();
     var w = new FaceWindow(FaceKind.Face, origin, "demo-key", "face.html");
+    var glyph = new FaceGlyph(); glyph.Create();
     var wa = Native.WorkArea(new Point(10, 10));
     var anchor = new Point(wa.Right - 16, wa.Bottom - 16);
+    int frames = 0;
     w.Message += (f, m) => {
+      if (Initia.S(m, "t") == "faceFrame") {
+        // The face drawn by Bard with per-pixel alpha (FaceGlyph.cs), as in the app.
+        try {
+          float sc = f.DpiScale; object v; if (m.TryGetValue("scale", out v)) { float p = Convert.ToSingle(v); if (p >= 0.5f && p <= 4f) sc = p; }
+          var br = new Point(anchor.X - (int)Math.Round(Convert.ToSingle(m["x"]) * sc), anchor.Y - (int)Math.Round(Convert.ToSingle(m["y"]) * sc));
+          glyph.SetFrame(Convert.FromBase64String(Initia.S(m, "png")), br); glyph.ShowGlyph();
+          if (frames++ == 0) log.Add("glyph frame at " + br + " scale " + sc);
+        } catch (Exception e) { log.Add("glyph failed: " + e.Message); }
+        return;
+      }
       log.Add(new JavaScriptSerializer().Serialize(m));
-      if (Initia.S(m, "t") == "ready") f.Post(Initia.D("t", "state", "lore", Initia.D("face", "ready", "rec", true), "fg", "other"));
+      if (Initia.S(m, "t") == "ready") f.Post(Initia.D("t", "state", "lore", Initia.D("face", "ready", "rec", true), "fg", "other", "nativeFace", true));
       if (Initia.S(m, "t") != "layout") return;
       var list = new List<FaceShape>();
       var arr = m.ContainsKey("rects") ? m["rects"] as System.Collections.IEnumerable : null;
       if (arr != null) foreach (var o in arr) { var d = o as Dictionary<string, object>; if (d != null) list.Add(new FaceShape { X = Convert.ToSingle(d["x"]), Y = Convert.ToSingle(d["y"]), W = Convert.ToSingle(d["w"]), H = Convert.ToSingle(d["h"]), R = Convert.ToSingle(d["r"]) }); }
-      IntPtr rgn; var b = f.Shape(list, anchor, out rgn); f.ApplyShape(b, rgn);
+      IntPtr rgn; var b = f.Shape(list, anchor, out rgn, 0, true); f.ApplyShape(b, rgn);
       log.Add("placed " + b + " at scale " + f.DpiScale);
     };
     // Two corner shots: as screen sharing sees it (the face must be missing), then with capture allowed (it must show).
@@ -412,7 +461,8 @@ static class FaceDemo {
     quit.Tick += delegate {
       quit.Stop();
       try { grab(shot.Replace(".png", "-shared.png")); log.Add("window " + w.ScreenRect()); } catch (Exception e) { log.Add("screenshot failed: " + e.Message); }
-      try { Native.SetWindowDisplayAffinity(w.Handle, 0); } catch { }
+      try { Native.SetWindowDisplayAffinity(w.Handle, 0); Native.SetWindowDisplayAffinity(glyph.Handle, 0); } catch { }
+      log.Add("glyph frames " + frames + ", visible " + glyph.Visible);
       var after = new Timer { Interval = 800 };
       after.Tick += delegate {
         after.Stop();

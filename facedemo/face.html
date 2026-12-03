@@ -11,11 +11,24 @@ html,body{margin:0;background:transparent;overflow:hidden;font:13px Consolas,mon
 <script>
 // A stand-in for Initia's /bard/desktop/face.html (release.yml's build check): same messages, simpler drawing.
 const send = (m) => window.chrome.webview.postMessage(m);
-window.chrome.webview.addEventListener("message", (e) => { document.getElementById("pill").textContent = "Face host check: state " + (e.data.lore && e.data.lore.face) + ", scale " + devicePixelRatio; layout(); });
+let native = false;
+window.chrome.webview.addEventListener("message", (e) => { native = e.data.nativeFace === true; document.getElementById("face").style.visibility = native ? "hidden" : ""; document.getElementById("pill").textContent = "Face host check: state " + (e.data.lore && e.data.lore.face) + ", scale " + devicePixelRatio + (native ? ", face drawn by Bard" : ""); layout(); });
+// Native face: a soft-edged glowing hexagon with a REC dot, on a transparent canvas, as the real page sends.
+function frame() {
+  if (!native) return;
+  const dpr = devicePixelRatio || 1, css = 60, c = document.createElement("canvas"); c.width = c.height = Math.round(css * dpr);
+  const g = c.getContext("2d"); g.scale(dpr, dpr);
+  g.shadowColor = "#4dff7c"; g.shadowBlur = 6; g.strokeStyle = "#4dff7c"; g.lineWidth = 2.5; g.fillStyle = "rgba(15,58,28,.85)";
+  g.beginPath(); for (let i = 0; i < 6; i++) { const a = Math.PI / 3 * i - Math.PI / 2; g.lineTo(30 + 24 * Math.cos(a), 30 + 24 * Math.sin(a)); } g.closePath(); g.fill(); g.stroke();
+  g.shadowBlur = 0; g.fillStyle = "#050806"; g.beginPath(); g.arc(50, 10, 6, 0, 7); g.fill(); g.fillStyle = "#ff2a2a"; g.beginPath(); g.arc(50, 10, 4.2, 0, 7); g.fill();
+  const r = document.getElementById("face").getBoundingClientRect(), png = c.toDataURL("image/png");
+  send({ t: "faceFrame", png: png.slice(png.indexOf(",") + 1), x: Math.round(innerWidth - r.right - 6), y: Math.round(innerHeight - r.bottom - 6), scale: dpr });
+}
+setInterval(frame, 500);
 function layout() {
   requestAnimationFrame(() => {
     const W = innerWidth, H = innerHeight, rects = [];
-    for (const el of [document.getElementById("face"), document.getElementById("pill")]) {
+    for (const el of native ? [document.getElementById("pill")] : [document.getElementById("face"), document.getElementById("pill")]) {
       const r = el.getBoundingClientRect();
       rects.push({ x: Math.round(W - r.right), y: Math.round(H - r.bottom), w: Math.ceil(r.width), h: Math.ceil(r.height), r: Math.round(Math.min(r.height / 2, 24)) });
     }
