@@ -26,9 +26,9 @@ public class BardSettings {
 }
 
 public static class Setup {
-  public static readonly string Home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "InitiaBard");
+  public static readonly string Home = Brand.Home; // %LOCALAPPDATA%\Lore for Lore, ...\InitiaBard for the old build (Brand.cs)
   static readonly string SettingsFile = Path.Combine(Home, "settings.json");
-  public static readonly string LogFile = Path.Combine(Home, "initia-bard.log");
+  public static readonly string LogFile = Path.Combine(Home, Brand.LogName);
   public static readonly string JabDir = Path.Combine(Home, "jab");
   const string AccKey = @"Software\Microsoft\Windows NT\CurrentVersion\Accessibility";
   const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -45,11 +45,11 @@ public static class Setup {
   }
 
   public static string Protect(string plain) {
-    return Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(plain), Encoding.UTF8.GetBytes("InitiaBard"), DataProtectionScope.CurrentUser));
+    return Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(plain), Encoding.UTF8.GetBytes(Brand.DpapiEntropy), DataProtectionScope.CurrentUser));
   }
   public static string Unprotect(string b64) {
     if (string.IsNullOrEmpty(b64)) return null;
-    try { return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(b64), Encoding.UTF8.GetBytes("InitiaBard"), DataProtectionScope.CurrentUser)); } catch { return null; }
+    try { return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(b64), Encoding.UTF8.GetBytes(Brand.DpapiEntropy), DataProtectionScope.CurrentUser)); } catch { return null; }
   }
 
   /* ---------- Java Access Bridge ---------- */
@@ -86,7 +86,7 @@ public static class Setup {
   }
   // Copy the bridge DLL (and the VC runtime DLLs next to it) from Pocket Bard's bundled Java runtime.
   public static string CopyBridgeDll(string pocketBardFolder) {
-    if (string.IsNullOrEmpty(pocketBardFolder)) throw new Exception("Open Pocket Bard first, so Initia Bard can find its folder.");
+    if (string.IsNullOrEmpty(pocketBardFolder)) throw new Exception("Open Pocket Bard first, so " + Brand.Name + " can find its folder.");
     string dll = null;
     // The package folder (one or two levels up from the exe) holds the bundled runtime.
     foreach (var root in new[] { pocketBardFolder, Path.GetDirectoryName(pocketBardFolder) }.Where(x => x != null)) {
@@ -106,11 +106,11 @@ public static class Setup {
 
   /* ---------- start with Windows ---------- */
   public static bool Autostart {
-    get { using (var k = Registry.CurrentUser.OpenSubKey(RunKey)) return k != null && k.GetValue("Initia Bard") != null; }
+    get { using (var k = Registry.CurrentUser.OpenSubKey(RunKey)) return k != null && k.GetValue(Brand.RunValue) != null; }
     set {
       using (var k = Registry.CurrentUser.CreateSubKey(RunKey)) {
-        if (value) k.SetValue("Initia Bard", "\"" + System.Reflection.Assembly.GetExecutingAssembly().Location + "\"");
-        else if (k.GetValue("Initia Bard") != null) k.DeleteValue("Initia Bard");
+        if (value) k.SetValue(Brand.RunValue, "\"" + System.Reflection.Assembly.GetExecutingAssembly().Location + "\"");
+        else if (k.GetValue(Brand.RunValue) != null) k.DeleteValue(Brand.RunValue);
       }
     }
   }

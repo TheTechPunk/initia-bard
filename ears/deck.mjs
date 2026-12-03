@@ -3,15 +3,18 @@
 // doing (listening, thinking, speaking) so the key shows his face. The API exists only while the Director has
 // "Stream Deck keys" ticked in Initia Bard's tray menu; until then this just checks for local-api.json now and then.
 import WebSocket from "ws";
-import { readFileSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 
-export function apiFile(env = process.env) {
-  return join(env.LOCALAPPDATA || join(env.HOME || ".", "AppData", "Local"), "InitiaBard", "local-api.json");
+// Lore's folder first (the app after the rename, MIGRATION.md), else Initia Bard's (also a link to Lore's after the move).
+export function apiFile(env = process.env, exists = existsSync) {
+  const base = env.LOCALAPPDATA || join(env.HOME || ".", "AppData", "Local");
+  const lore = join(base, "Lore", "local-api.json");
+  return exists(lore) ? lore : join(base, "InitiaBard", "local-api.json");
 }
 
 export class DeckLink {
-  constructor({ log = () => {}, onCommand = () => {}, file = apiFile(), retryMs = 3000, WS = WebSocket } = {}) {
+  constructor({ log = () => {}, onCommand = () => {}, file = null, retryMs = 3000, WS = WebSocket } = {}) {
     this.log = log; this.onCommand = onCommand; this.file = file; this.retryMs = retryMs; this.WS = WS;
     this.ws = null; this.last = {}; this.stopped = false; this.timer = null; this.said = false;
   }
@@ -22,7 +25,7 @@ export class DeckLink {
   connect() {
     if (this.stopped) return;
     let cfg = null;
-    try { cfg = JSON.parse(readFileSync(this.file, "utf8")); } catch { /* Stream Deck keys are off */ }
+    try { cfg = JSON.parse(readFileSync(this.file || apiFile(), "utf8")); } catch { /* Stream Deck keys are off */ }
     if (!cfg?.port || !cfg?.token) return this.retry();
     const ws = new this.WS(`ws://127.0.0.1:${Number(cfg.port)}/?token=${encodeURIComponent(cfg.token)}`);
     this.ws = ws;

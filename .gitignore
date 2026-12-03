@@ -1,5 +1,7 @@
 # build output (build.cmd writes BuildInfo.cs; the release workflow writes version.json)
 InitiaBard.exe
+Lore.exe
+tests/*.exe
 BuildInfo.cs
 version.json
 node_modules/

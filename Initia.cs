@@ -21,7 +21,7 @@ public class Initia {
     var req = (HttpWebRequest)WebRequest.Create(baseUrl + path);
     req.Method = method; req.Timeout = 30000; req.ReadWriteTimeout = 30000;
     req.AllowAutoRedirect = false; // Access answers a missing bypass rule with a redirect to its login page
-    req.UserAgent = "InitiaBard/" + Version;
+    req.UserAgent = Brand.UserAgent;
     req.Accept = "application/json";
     if (key != null) req.Headers["Authorization"] = "Bearer " + key;
     if (body != null) {
@@ -39,7 +39,7 @@ public class Initia {
       int code = (int)res.StatusCode;
       string text; using (var r = new StreamReader(res.GetResponseStream(), Encoding.UTF8)) text = r.ReadToEnd();
       if (code >= 300 && code < 400 || (res.ContentType ?? "").Contains("text/html"))
-        throw new InitiaException(code, "Cloudflare Access blocked Initia Bard. Add the Access rule for the path \"bard/*\" with Action Bypass (see the app's README).");
+        throw new InitiaException(code, "Cloudflare Access blocked " + Brand.Name + ". Add the Access rule for the path \"bard/*\" with Action Bypass (see the app's README).");
       Dictionary<string, object> obj = null;
       try { obj = Json.Deserialize<Dictionary<string, object>>(text); } catch { }
       if (code >= 400) throw new InitiaException(code, obj != null && obj.ContainsKey("error") ? Convert.ToString(obj["error"]) : "Initia answered " + code);
@@ -64,8 +64,9 @@ public class Initia {
   public Task<Dictionary<string, object>> UndoLast() { return SendAsync("POST", "/bard/lore/undo-last", D("source", "deck")); }
 
   public Task<Dictionary<string, object>> UpdateInfo() { return SendAsync("GET", "/bard/update", null); }
-  // Streams the new InitiaBard.exe to a file (no JSON on success).
-  public Task DownloadUpdate(string file) { return Download("/bard/update/exe", file, "a program file"); }
+  // Streams the new InitiaBard.exe (or Lore.exe) to a file (no JSON on success). An Initia from before the rename
+  // ignores ?file= and sends InitiaBard.exe, which then fails Updater.Verify's name check: safe either way.
+  public Task DownloadUpdate(string file, string name) { return Download("/bard/update/exe" + (name == "InitiaBard.exe" ? "" : "?file=" + Uri.EscapeDataString(name)), file, "a program file"); }
   // A portrait the Director chose in Lore (Initia's src/portraits.js).
   public Task DownloadPortrait(string path, string file) { return Download(path, file, "an image"); }
   // The Initia Codex mod's newest Main.lua (CodexMod.cs), and how installing it went.
@@ -76,7 +77,7 @@ public class Initia {
     return Task.Run(() => {
       var req = (HttpWebRequest)WebRequest.Create(baseUrl + path);
       req.Timeout = 60000; req.ReadWriteTimeout = 120000; req.AllowAutoRedirect = false;
-      req.UserAgent = "InitiaBard/" + Version; req.Headers["Authorization"] = "Bearer " + key;
+      req.UserAgent = Brand.UserAgent; req.Headers["Authorization"] = "Bearer " + key;
       HttpWebResponse res;
       try { res = (HttpWebResponse)req.GetResponse(); }
       catch (WebException e) {

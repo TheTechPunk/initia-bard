@@ -116,7 +116,7 @@ partial class BardApp {
   static long Ms() { return (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds; }
 
   async Task<Dictionary<string, object>> DeckCommand(string cmd, Dictionary<string, object> args, LocalApi.Client from) {
-    if (initia == null) return Fail("Initia Bard isn't set up yet.");
+    if (initia == null) return Fail(Brand.Name + " isn't set up yet.");
     Log("Stream Deck: " + cmd + " (" + from.name + ")");
     try {
       switch (cmd) {

@@ -21,7 +21,9 @@ async function bard(token, onCmd) {
 }
 
 test("local-api.json lives under LOCALAPPDATA\\InitiaBard", () => {
-  assert.equal(apiFile({ LOCALAPPDATA: "/x" }).replace(/\\/g, "/"), "/x/InitiaBard/local-api.json");
+  assert.equal(apiFile({ LOCALAPPDATA: "/x" }, () => false).replace(/\\/g, "/"), "/x/InitiaBard/local-api.json");
+  // After the rename (MIGRATION.md) Lore's folder wins when it has the file.
+  assert.equal(apiFile({ LOCALAPPDATA: "/x" }, (f) => f.replace(/\\/g, "/") === "/x/Lore/local-api.json").replace(/\\/g, "/"), "/x/Lore/local-api.json");
 });
 
 test("links with the token from local-api.json, says hello, gets state, and resolves commands with Bard's ack", async () => {

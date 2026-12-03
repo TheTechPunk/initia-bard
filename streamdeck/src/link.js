@@ -2,16 +2,18 @@
 // from %LOCALAPPDATA%\InitiaBard\local-api.json (new token on every Bard start), keeps one websocket open, hands each
 // state to the keys, and sends commands, resolving each with Bard's ack.
 import WebSocket from "ws";
-import { readFileSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 
-export function apiFile(env = process.env) {
+// Lore's folder first (the app after the rename, MIGRATION.md), else Initia Bard's (also a link to Lore's after the move).
+export function apiFile(env = process.env, exists = existsSync) {
   const base = env.LOCALAPPDATA || join(env.HOME || ".", "AppData", "Local");
-  return join(base, "InitiaBard", "local-api.json");
+  const lore = join(base, "Lore", "local-api.json");
+  return exists(lore) ? lore : join(base, "InitiaBard", "local-api.json");
 }
 
 export class Link {
-  constructor({ file = apiFile(), onState = () => {}, log = () => {}, retryMs = 2000, ackMs = 15000, WS = WebSocket } = {}) {
+  constructor({ file = null, onState = () => {}, log = () => {}, retryMs = 2000, ackMs = 15000, WS = WebSocket } = {}) {
     this.file = file; this.onState = onState; this.log = log; this.retryMs = retryMs; this.ackMs = ackMs; this.WS = WS;
     this.ws = null; this.state = null; this.pending = new Map(); this.n = 0; this.stopped = false; this.timer = null;
   }
@@ -22,7 +24,7 @@ export class Link {
   connect() {
     if (this.stopped) return;
     let cfg = null;
-    try { cfg = JSON.parse(readFileSync(this.file, "utf8")); } catch { /* Stream Deck keys are off in Initia Bard */ }
+    try { cfg = JSON.parse(readFileSync(this.file || apiFile(), "utf8")); } catch { /* Stream Deck keys are off in Initia Bard */ }
     if (!cfg?.port || !cfg?.token) return this.retry();
     const ws = new this.WS(`ws://127.0.0.1:${Number(cfg.port)}/?token=${encodeURIComponent(cfg.token)}`);
     this.ws = ws;

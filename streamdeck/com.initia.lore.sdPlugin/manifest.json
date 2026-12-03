@@ -1,6 +1,6 @@
 {
   "Name": "Initia Lore",
-  "Version": "1.0.0.0",
+  "Version": "1.0.1.0",
   "Author": "Initia",
   "Description": "Lore's keys for running Draw Steel: tap to talk to Lore, Pocket Bard status and silent track switch, start and end combat, and session marks. Needs Initia Bard on this PC with Stream Deck keys turned on.",
   "UUID": "com.initia.lore",

@@ -10,7 +10,8 @@ import { DeckLink, apiFile } from "./deck.mjs";
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 test("finds local-api.json under LOCALAPPDATA", () => {
-  assert.equal(apiFile({ LOCALAPPDATA: "C:\\Users\\x\\AppData\\Local" }).replace(/\\/g, "/"), "C:/Users/x/AppData/Local/InitiaBard/local-api.json");
+  assert.equal(apiFile({ LOCALAPPDATA: "C:\\Users\\x\\AppData\\Local" }, () => false).replace(/\\/g, "/"), "C:/Users/x/AppData/Local/InitiaBard/local-api.json");
+  assert.equal(apiFile({ LOCALAPPDATA: "C:\\Users\\x\\AppData\\Local" }, (f) => /Lore[\\/]local-api\.json$/.test(f)).replace(/\\/g, "/"), "C:/Users/x/AppData/Local/Lore/local-api.json");
 });
 
 test("joins with the token, says hello, takes commands, and sends Lore's state only when it changes", async () => {

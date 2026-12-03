@@ -15,9 +15,18 @@ jobs:
       - name: Build number
         shell: bash
         run: echo "BARD_BUILD=$((GITHUB_RUN_NUMBER + 100))" >> "$GITHUB_ENV"
+      # Two programs from one source (Brand.cs): InitiaBard.exe keeps installed copies updating (they only accept a
+      # program named InitiaBard) and carries them over to Lore.exe when the switch is on (Migration.cs, MIGRATION.md).
       - name: Build
         shell: cmd
-        run: build.cmd
+        run: |
+          set BARD_NAME=Lore
+          call build.cmd || exit /b 1
+          set BARD_NAME=InitiaBard
+          call build.cmd || exit /b 1
+      - name: Migration tests
+        shell: cmd
+        run: tests\run.cmd
       # Lore's ears (ears/, Ears.cs): the table recorder, shipped as LoreEars.zip with its own node.exe.
       - uses: actions/setup-node@v4
         with:
@@ -54,16 +63,22 @@ jobs:
         run: |
           sha=$(sha256sum InitiaBard.exe | cut -d' ' -f1)
           size=$(stat -c %s InitiaBard.exe)
+          lsha=$(sha256sum Lore.exe | cut -d' ' -f1)
+          lsize=$(stat -c %s Lore.exe)
+          # The Director's switch: installed Initia Bards move to Lore only while the repository variable
+          # LORE_MIGRATE is "on" (Settings > Secrets and variables > Actions > Variables). Off by default.
+          migrate=false; [ "${{ vars.LORE_MIGRATE }}" = "on" ] && migrate=true
           esha=$(sha256sum LoreEars.zip | cut -d' ' -f1)
           esize=$(stat -c %s LoreEars.zip)
           ever=$(node -p "require('./ears/package.json').version")
-          printf '{"version":"2.1.%s","build":%s,"size":%s,"sha256":"%s","commit":"%s","earsVersion":"%s","earsSize":%s,"earsSha256":"%s"}\n' "$BARD_BUILD" "$BARD_BUILD" "$size" "$sha" "${GITHUB_SHA::7}" "$ever" "$esize" "$esha" > version.json
+          printf '{"version":"2.1.%s","build":%s,"size":%s,"sha256":"%s","commit":"%s","earsVersion":"%s","earsSize":%s,"earsSha256":"%s","loreSize":%s,"loreSha256":"%s","migrate":%s}\n' "$BARD_BUILD" "$BARD_BUILD" "$size" "$sha" "${GITHUB_SHA::7}" "$ever" "$esize" "$esha" "$lsize" "$lsha" "$migrate" > version.json
           cat version.json
       - uses: actions/upload-artifact@v4
         with:
           name: InitiaBard
           path: |
             InitiaBard.exe
+            Lore.exe
             LoreEars.zip
             InitiaLore.streamDeckPlugin
             version.json
@@ -74,5 +89,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete initia-bard-latest --yes --cleanup-tag || true
-          gh release create initia-bard-latest InitiaBard.exe LoreEars.zip InitiaLore.streamDeckPlugin version.json \
+          gh release create initia-bard-latest InitiaBard.exe Lore.exe LoreEars.zip InitiaLore.streamDeckPlugin version.json \
             --title "Initia Bard 2.1.$BARD_BUILD" --notes "Built from ${GITHUB_SHA::7}. Download InitiaBard.exe and run it. Installed copies update themselves within 6 hours. Stream Deck: double-click InitiaLore.streamDeckPlugin to install Lore's keys." --latest

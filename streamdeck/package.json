@@ -1,7 +1,7 @@
 {
   "name": "initia-lore-streamdeck",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Lore's Stream Deck keys: Lore (tap to talk), Pocket Bard, Combat, Mark. Talks only to Initia Bard on this PC (Lore Local API v1, ../LOCAL_API.md).",
   "type": "module",
   "scripts": {

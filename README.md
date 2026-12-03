@@ -30,6 +30,14 @@ swaps the exe in place and restarts, and the tray says "Updated to 2.1.N". If an
 keeps running and the log says why. If GitHub can't be reached, it asks Initia for the same release instead.
 A copy you build yourself is build 0, so the next release replaces it.
 
+## Becoming Lore
+
+Initia Bard is being renamed to **Lore**, the Lore desktop app. Each release now holds the same program twice:
+`InitiaBard.exe` (so installed copies keep updating) and `Lore.exe`. Nothing changes on a PC until the Director turns
+the switch on (repository variable `LORE_MIGRATE` = `on`) or runs `InitiaBard.exe --migrate-to-lore`; then Initia Bard
+hands over to Lore with the same pairing, settings, Stream Deck keys and recorder, and `Lore.exe --back-to-initia-bard`
+(or Lore's tray › **Go back to Initia Bard**) undoes it. The plan, the steps and the tests: [MIGRATION.md](MIGRATION.md).
+
 ## Set up a computer (about 1 minute)
 
 Run `InitiaBard.exe`. Setup opens on the first run, or later by double-clicking the tray icon:
@@ -90,6 +98,7 @@ application to cut every computer off at once.
 | `icon/` | The Bard Die icon: one `.ico` per tray state (16-256 px), embedded by `build.cmd`. Redraw with `build_bard_icon.py` → `node render.js` → `pack_ico.py` |
 | `Setup.cs` | Bridge on/off, the DLL copy, settings (key encrypted with DPAPI), Start with Windows |
 | `Updater.cs` | Auto-update: check, download, verify, swap the exe, restart |
+| `Brand.cs`, `Migration.cs`, `AppMigration.cs` | Initia Bard or Lore (one source, two builds), the move from one to the other and back ([MIGRATION.md](MIGRATION.md)); tests in `tests/` |
 | `Reports.cs` | Error reports to Initia for Lore (queued on disk while offline; no keys, tokens or file contents) |
 | `LocalApi.cs`, `Deck.cs` | Stream Deck keys: the Lore Local API on 127.0.0.1 ([LOCAL_API.md](LOCAL_API.md)) and the commands behind each key |
 | `streamdeck/` | The Initia Lore Stream Deck plugin (Node, Elgato SDK); released as `InitiaLore.streamDeckPlugin` |
