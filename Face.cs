@@ -1,6 +1,6 @@
 // Lore's face on the PC (Lore desktop app, workstream W5): what it does. FaceHost.cs has the windows.
 //
-// Off until the Director ticks "Lore's face (preview)" in the tray menu (face.json "on"). Then:
+// On when "Lore's face" is ticked in the tray menu or at install (Install.cs) (face.json "on"). Then:
 //   - a 48 px face in the bottom-right corner (drag it anywhere), always on top of Codex, click-through around it,
 //     hidden from screen sharing. Its state is the Lore Local API state (Deck.cs DeckState); the page adds the pill.
 //   - Ctrl+Space anywhere: the quick bar (Ask, or Tab for a Note). Enter sends it and gives the keyboard back.
@@ -40,7 +40,7 @@ public class FacePrefs {
 
 partial class BardApp {
   FacePrefs facePrefs;
-  readonly ToolStripMenuItem faceItem = new ToolStripMenuItem("Lore's face (preview)");
+  readonly ToolStripMenuItem faceItem = new ToolStripMenuItem("Lore's face");
   FaceWindow faceWin, quickWin, chatWin;
   // The face itself, drawn by Bard with true transparency (FaceGlyph.cs) from the page's frames. Older Initia pages
   // never send a frame, and then the page draws the face in its own (clipped) window as before.
