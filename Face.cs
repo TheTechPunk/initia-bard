@@ -42,6 +42,10 @@ partial class BardApp {
   FacePrefs facePrefs;
   readonly ToolStripMenuItem faceItem = new ToolStripMenuItem("Lore's face");
   FaceWindow faceWin, quickWin, chatWin;
+  // The chat window has an ask in flight (chat.js says {t:"busy"}): the face shows thinking. Expires after 90 s in case
+  // the page never says it's done.
+  DateTime chatBusyAt = DateTime.MinValue;
+  bool ChatBusy { get { return (DateTime.Now - chatBusyAt).TotalSeconds < 90; } }
   // The face itself, drawn by Bard with true transparency (FaceGlyph.cs) from the page's frames. Older Initia pages
   // never send a frame, and then the page draws the face in its own (clipped) window as before.
   FaceGlyph glyph; float glyphX, glyphY; bool glyphReady;
@@ -282,6 +286,7 @@ partial class BardApp {
       case "drag": if (from == faceWin) BeginDrag(); break;
       case "faceFrame": if (from == faceWin) OnFaceFrame(m); break;
       case "menu": ShowFaceMenu(); break;
+      case "busy": if (from == chatWin) { chatBusyAt = Equals(m.ContainsKey("on") ? m["on"] : null, true) ? DateTime.Now : DateTime.MinValue; PushFace(false); } break;
       case "refocus": RestoreFocus(); break;
       case "cmd": { var id = Initia.S(m, "id"); var _ = FaceCmd(Initia.S(m, "cmd"), from, id); break; }
       case "fix": RunFix(Initia.S(m, "fix")); break;
@@ -401,6 +406,8 @@ partial class BardApp {
     s["fg"] = fgApp;
     s["nativeFace"] = true; // Bard draws the face (FaceGlyph.cs); the page sends frames
     s["pinned"] = chatWin != null && chatWin.TopMost;
+    // For the face's look (faces.js): chat open = he looks up at it. (A chat ask in flight is lore.face "thinking".)
+    s["chat"] = chatWin != null && chatWin.Visible;
     s["local"] = Initia.D("pb", now != null && now.running, "codex", codexRunning, "ears", Ears.Running, "api", DeckOn, "hotkeys", hkQuick && hkUndo);
     var json = new JavaScriptSerializer().Serialize(s);
     if (!force && json == lastFaceState) return;
