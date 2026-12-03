@@ -12,7 +12,7 @@ public class InitiaException : Exception { public int Status; public InitiaExcep
 
 public class Initia {
   readonly string baseUrl; readonly string key;
-  public static readonly string Version = "2.1." + BuildInfo.Build; // the build number comes from build.cmd (BARD_BUILD)
+  public static readonly string Version = Brand.Version; // the build number comes from build.cmd (BARD_BUILD)
   static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 16 * 1024 * 1024 };
   static Initia() { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; }
   public Initia(string url, string deviceKey) { baseUrl = url.TrimEnd('/'); key = deviceKey; }

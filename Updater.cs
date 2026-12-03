@@ -22,10 +22,12 @@ using System.Windows.Forms;
 
 public static class Updater {
   public static readonly string Dir = Path.Combine(Setup.Home, "update");
-  public static string ExePath { get { return Application.ExecutablePath; } }
+  public static string ExePath { get { return Brand.ExePath; } }
   public static string OldPath { get { return ExePath + ".old"; } }
 
-  public const string Release = "https://github.com/TheTechPunk/initia-bard/releases/download/initia-bard-latest/";
+  // This app's own release (Brand.ReleaseTag), and Initia Bard's, which also carries Lore's ears for both apps.
+  public const string Release = "https://github.com/TheTechPunk/initia-bard/releases/download/" + Brand.ReleaseTag + "/";
+  public const string BardRelease = "https://github.com/TheTechPunk/initia-bard/releases/download/initia-bard-latest/";
   public class Found { public string version; public int build; public string file; }
 
   static HttpWebRequest Get(string url) {
@@ -43,7 +45,7 @@ public static class Updater {
   }
   static Task GitHubDownload(string file) {
     return Task.Run(() => {
-      using (var res = (HttpWebResponse)Get(Release + "InitiaBard.exe").GetResponse())
+      using (var res = (HttpWebResponse)Get(Release + Brand.ExeFile).GetResponse())
       using (var s = res.GetResponseStream()) using (var f = File.Create(file)) s.CopyTo(f);
     });
   }
@@ -53,7 +55,10 @@ public static class Updater {
     Dictionary<string, object> info = null; bool viaInitia = false;
     try { info = await GitHubInfo(); }
     catch (Exception e) { BardApp.Log("GitHub unreachable for updates (" + e.Message + "); asking Initia."); viaInitia = true; }
-    if (viaInitia) info = await initia.UpdateInfo(); // C# 5: no await inside catch
+    if (viaInitia) {
+      if (Brand.IsLore) throw new Exception("GitHub unreachable (Lore Desktop updates come from GitHub only for now)");
+      info = await initia.UpdateInfo(); // C# 5: no await inside catch
+    }
     int build; int.TryParse(Initia.S(info, "build"), out build);
     string version = Initia.S(info, "version"), sha = (Initia.S(info, "sha256") ?? "").ToLowerInvariant();
     long size; long.TryParse(Initia.S(info, "size"), out size);
@@ -61,7 +66,7 @@ public static class Updater {
     if (sha.Length != 64 || size <= 0) throw new Exception("the release info is incomplete");
     Directory.CreateDirectory(Dir);
     foreach (var f in Directory.GetFiles(Dir, "*.exe")) try { File.Delete(f); } catch { }
-    var file = Path.Combine(Dir, "InitiaBard-" + build + ".exe");
+    var file = Path.Combine(Dir, Path.GetFileNameWithoutExtension(Brand.ExeFile) + "-" + build + ".exe");
     if (viaInitia) await initia.DownloadUpdate(file); else await GitHubDownload(file);
     string why = Verify(file, size, sha);
     if (why != null) { try { File.Delete(file); } catch { } throw new Exception("the download failed its check (" + why + "), so it was deleted"); }
@@ -80,8 +85,14 @@ public static class Updater {
   public static string Verify(string file, long size, string sha) {
     string bad = Check(file, size, sha);
     if (bad != null) return bad;
+#if LORE_DESKTOP
+    // A single-file .NET 8 app isn't a plain assembly: check its version resource instead.
+    try { if (FileVersionInfo.GetVersionInfo(file).ProductName != Brand.Name) return "not " + Brand.Name; }
+    catch { return "not a Windows program"; }
+#else
     try { if (AssemblyName.GetAssemblyName(file).Name != "InitiaBard") return "not Initia Bard"; }
     catch { return "not a .NET program"; }
+#endif
     return null;
   }
 
