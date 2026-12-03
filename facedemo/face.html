@@ -1,0 +1,28 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Lore face demo</title>
+<style>
+html,body{margin:0;background:transparent;overflow:hidden;font:13px Consolas,monospace}
+#stage{position:fixed;right:0;bottom:0;padding:4px;display:flex;gap:8px;align-items:center}
+#pill{min-height:40px;display:flex;align-items:center;padding:0 14px;border-radius:20px;background:#09110d;border:1px solid #2a5a37;color:#b8ffc9}
+#face{width:48px;height:48px;border-radius:50%;background:radial-gradient(#0f3a1c,#030a05);box-shadow:inset 0 0 0 2px #4dff7c;display:grid;place-items:center;color:#4dff7c;font-weight:700}
+</style></head>
+<body>
+<div id="stage"><div id="pill">Face host check: transparent, clipped, on top</div><div id="face">L</div></div>
+<script>
+// A stand-in for Initia's /bard/desktop/face.html (release.yml's build check): same messages, simpler drawing.
+const send = (m) => window.chrome.webview.postMessage(m);
+window.chrome.webview.addEventListener("message", (e) => { document.getElementById("pill").textContent = "Face host check: state " + (e.data.lore && e.data.lore.face) + ", scale " + devicePixelRatio; layout(); });
+function layout() {
+  requestAnimationFrame(() => {
+    const W = innerWidth, H = innerHeight, rects = [];
+    for (const el of [document.getElementById("face"), document.getElementById("pill")]) {
+      const r = el.getBoundingClientRect();
+      rects.push({ x: Math.round(W - r.right), y: Math.round(H - r.bottom), w: Math.ceil(r.width), h: Math.ceil(r.height), r: Math.round(Math.min(r.height / 2, 24)) });
+    }
+    send({ t: "layout", rects });
+  });
+}
+send({ t: "ready", page: "face" });
+layout();
+</script>
+</body></html>

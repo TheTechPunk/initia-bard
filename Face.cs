@@ -352,3 +352,58 @@ partial class BardApp {
     try { await initia.Presence(Initia.D("app", "lore-desktop", "version", Initia.Version, "face", Face())); } catch { }
   }
 }
+
+// A build check (release.yml): the face host on a local test page (facedemo/), then a screenshot of the screen.
+// Proves WebView2 loads from the embedded files, the window is transparent and clipped, and the page's messages
+// arrive. Not used by the app.
+static class FaceDemo {
+  public static void Run(string origin, string shot) {
+    Application.EnableVisualStyles();
+    string why = WebView2Setup.Prepare();
+    if (why != null) { File.WriteAllText(shot + ".txt", "prepare failed: " + why); Environment.Exit(2); }
+    Show(origin, shot);
+  }
+  [MethodImpl(MethodImplOptions.NoInlining)]
+  static void Show(string origin, string shot) {
+    var log = new List<string>();
+    var w = new FaceWindow(FaceKind.Face, origin, "demo-key", "face.html");
+    var wa = Native.WorkArea(new Point(10, 10));
+    var anchor = new Point(wa.Right - 16, wa.Bottom - 16);
+    w.Message += (f, m) => {
+      log.Add(new JavaScriptSerializer().Serialize(m));
+      if (Initia.S(m, "t") == "ready") f.Post(Initia.D("t", "state", "lore", Initia.D("face", "ready", "rec", true), "fg", "other"));
+      if (Initia.S(m, "t") != "layout") return;
+      var list = new List<FaceShape>();
+      var arr = m.ContainsKey("rects") ? m["rects"] as System.Collections.IEnumerable : null;
+      if (arr != null) foreach (var o in arr) { var d = o as Dictionary<string, object>; if (d != null) list.Add(new FaceShape { X = Convert.ToSingle(d["x"]), Y = Convert.ToSingle(d["y"]), W = Convert.ToSingle(d["w"]), H = Convert.ToSingle(d["h"]), R = Convert.ToSingle(d["r"]) }); }
+      IntPtr rgn; var b = f.Shape(list, anchor, out rgn); f.ApplyShape(b, rgn);
+      log.Add("placed " + b + " at scale " + f.DpiScale);
+    };
+    var quit = new Timer { Interval = 12000 };
+    quit.Tick += delegate {
+      quit.Stop();
+      try {
+        var r = w.ScreenRect();
+        using (var bmp = new Bitmap(wa.Width, wa.Height)) {
+          using (var g = Graphics.FromImage(bmp)) g.CopyFromScreen(wa.Left, wa.Top, 0, 0, bmp.Size);
+          bmp.Save(shot, System.Drawing.Imaging.ImageFormat.Png);
+        }
+        log.Add("window " + r);
+      } catch (Exception e) { log.Add("screenshot failed: " + e.Message); }
+      File.WriteAllLines(shot + ".txt", log);
+      w.Quitting = true; w.Close(); Application.Exit();
+    };
+    var start = new Timer { Interval = 50 };
+    start.Tick += async delegate {
+      start.Stop();
+      try {
+        await w.Start(Path.Combine(Path.GetTempPath(), "lore-face-demo"));
+        using (new DpiScope()) w.Show();
+        w.Place(new Rectangle(anchor.X - 56, anchor.Y - 56, 56, 56), true);
+      } catch (Exception e) { log.Add("start failed: " + e); }
+      quit.Start();
+    };
+    start.Start();
+    Application.Run();
+  }
+}

@@ -16,6 +16,8 @@ static class Program {
   [STAThread]
   static void Main(string[] args) {
     bool first;
+    // Build check only (release.yml): shows Lore's face host on a test page, saves a screenshot, quits.
+    if (args.Length >= 3 && args[0] == "--face-demo") { FaceDemo.Run(args[1], args[2]); return; }
     bool updated = args.Contains("--updated");
     using (var m = new Mutex(true, @"Local\InitiaBard", out first)) {
       // Just updated: the old copy is still quitting, so wait for it.
