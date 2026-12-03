@@ -32,8 +32,11 @@ public class LocalApi {
   public Action<Dictionary<string, object>, Client> OnEars; // {t:"ears", face?, rec?} from Lore's ears
   public Action<string> Log = delegate { };
   public Func<Dictionary<string, object>> Snapshot; // the whole state, for a new client
+  // GET /health?token=... and {t:"health"}: the supervisor's health document (Supervisor.cs), as JSON.
+  public Func<Dictionary<string, object>> Health = Supervisor.Health;
 
   TcpListener listener; Thread acceptThread; volatile bool running;
+  int acceptFails; string acceptError;
   readonly List<Client> clients = new List<Client>();
   readonly SynchronizationContext ui;
   public string Token { get; private set; }
@@ -41,6 +44,16 @@ public class LocalApi {
   public bool Running { get { return running; } }
   public int Count { get { lock (clients) return clients.Count; } }
   public bool EarsConnected { get { lock (clients) return clients.Any(c => c.IsEars); } }
+  // For the supervisor (module "api"): null while it accepts connections, else what's wrong.
+  public string Problem {
+    get {
+      if (!running) return "not running";
+      var t = acceptThread;
+      if (t == null || !t.IsAlive) return "the listener thread stopped";
+      if (acceptFails >= 10) return "can't accept connections (" + acceptError + ")";
+      return null;
+    }
+  }
 
   public LocalApi(SynchronizationContext uiContext) { ui = uiContext; }
 
@@ -75,7 +88,8 @@ public class LocalApi {
     var l = listener;
     while (running) {
       TcpClient tcp;
-      try { tcp = l.AcceptTcpClient(); } catch { if (!running) return; Thread.Sleep(200); continue; }
+      try { tcp = l.AcceptTcpClient(); acceptFails = 0; }
+      catch (Exception e) { if (!running) return; acceptFails++; acceptError = e.Message; Thread.Sleep(200); continue; }
       new Thread(() => Serve(tcp)) { IsBackground = true, Name = "LocalApiClient" }.Start();
     }
   }
@@ -117,6 +131,17 @@ public class LocalApi {
     foreach (var line in lines.Skip(1)) { int i = line.IndexOf(':'); if (i > 0) hdr[line.Substring(0, i).Trim()] = line.Substring(i + 1).Trim(); }
     string key; hdr.TryGetValue("Sec-WebSocket-Key", out key);
     string upgrade; hdr.TryGetValue("Upgrade", out upgrade);
+    // Plain HTTP GET /health?token=... (no upgrade): the health document, then close. Same token as the websocket.
+    if (first.Length >= 2 && first[0] == "GET" && key == null && (first[1] == "/health" || first[1].StartsWith("/health?"))) {
+      if (!TokenOk(QueryToken(first[1]), Token)) { Reply(s, "401 Unauthorized"); return false; }
+      string body;
+      try { body = Json.Serialize(Health != null ? Health() : Initia.D("v", 1, "error", "no health yet")); }
+      catch (Exception e) { body = Json.Serialize(Initia.D("v", 1, "error", e.Message)); }
+      var b = Encoding.UTF8.GetBytes(body);
+      var h = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: " + b.Length + "\r\nConnection: close\r\n\r\n");
+      try { s.Write(h, 0, h.Length); s.Write(b, 0, b.Length); } catch { }
+      return false;
+    }
     if (first.Length < 2 || first[0] != "GET" || key == null || !"websocket".Equals(upgrade, StringComparison.OrdinalIgnoreCase)) { Reply(s, "400 Bad Request"); return false; }
     if (!TokenOk(QueryToken(first[1]), Token)) { Reply(s, "401 Unauthorized"); return false; }
     string accept;
@@ -150,6 +175,12 @@ public class LocalApi {
       Log("Local API: " + c.name + " connected.");
       if (c.IsEars && OnEars != null) OnUi(() => { OnEars(null, c); return true; });
     } else if (t == "ping") Send(c, Initia.D("t", "pong"));
+    else if (t == "health") {
+      Dictionary<string, object> h;
+      // Straight from this thread (not the UI thread), so a frozen UI still answers: see "uiTickAgoMs".
+      try { h = (Health != null ? Health() : null) ?? new Dictionary<string, object>(); } catch (Exception e) { h = Initia.D("error", e.Message); }
+      h["t"] = "health"; Send(c, h);
+    }
     else if (t == "ears" && OnEars != null) { c.name = "ears"; OnUi(() => { OnEars(m, c); return true; }); }
     else if (t == "cmd") {
       string id = Initia.S(m, "id"), cmd = Initia.S(m, "cmd");

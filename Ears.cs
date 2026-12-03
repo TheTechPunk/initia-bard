@@ -25,18 +25,22 @@ public static class Ears {
   static string Marker { get { return Path.Combine(Dir, "installed.txt"); } }
   static Process proc; static bool stopping; static string url, key; static DateTime lastStart = DateTime.MinValue; static int quickExits;
   public static string State = "not started";
+  static int installing;
+  public static bool Installing { get { return installing == 1; } }
   public static bool Running { get { var p = proc; try { return p != null && !p.HasExited; } catch { return false; } } }
 
   // Install or update from the release, then (re)start. Safe to call again: does nothing when current and running.
   public static async Task Ensure(string initiaUrl, string deviceKey) {
     url = initiaUrl; key = deviceKey;
+    // One install at a time (the supervisor and the hourly update check can both ask).
+    if (System.Threading.Interlocked.Exchange(ref installing, 1) == 1) return;
     try {
       bool changed = await Task.Run(() => InstallIfNeeded());
       if (changed) Stop();
     } catch (Exception e) {
       BardApp.Log("Lore's ears: couldn't install or update (" + e.Message + ").");
       if (!File.Exists(Path.Combine(Dir, "node.exe"))) { State = "not installed: " + e.Message; return; }
-    }
+    } finally { System.Threading.Interlocked.Exchange(ref installing, 0); }
     if (proc == null || proc.HasExited) Start();
   }
 
@@ -87,11 +91,10 @@ public static class Ears {
     p.Exited += delegate {
       if (proc == p || proc == null) Audio.Stop();
       if (stopping || proc != p) return;
-      // Crashing straight away again and again (a broken install): slow down instead of spinning.
+      // The supervisor (Supervisor.cs, module "ears") restarts it, backing off 2 s -> 60 s if it keeps crashing.
       quickExits = (DateTime.Now - lastStart).TotalSeconds < 30 ? quickExits + 1 : 0;
-      State = "stopped (exit " + p.ExitCode + "), restarting";
-      BardApp.Log("Lore's ears stopped (exit " + p.ExitCode + "); restarting.");
-      Task.Delay(quickExits > 3 ? 120000 : 5000).ContinueWith(_ => { if (!stopping && proc == p) Start(); });
+      State = "stopped (exit " + p.ExitCode + (quickExits > 0 ? ", " + quickExits + " quick exits" : "") + ")";
+      BardApp.Log("Lore's ears stopped (exit " + p.ExitCode + ").");
     };
     p.Start(); p.BeginOutputReadLine(); p.BeginErrorReadLine();
     proc = p; lastStart = DateTime.Now; State = "running";
