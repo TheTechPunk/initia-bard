@@ -61,6 +61,9 @@ partial class BardApp {
   void StopSupervising() { healthTimer.Stop(); Supervisor.Shutdown(); }
 
   void OnModuleChanged(string name, string state, string error) {
+    // The start-up splash (Splash.cs): a row turns ready when its module goes green, failed when it goes amber or red.
+    if (state == "green") Splash.Step(name, true);
+    else if (state == "amber" || state == "red") Splash.Step(name, false);
     // One error report per module per run when it first goes red (Initia's Errors tab triages it).
     // and one balloon, so a failure the Director can fix doesn't go unseen.
     if (state == "red" && !reportedRed.Contains(name)) {

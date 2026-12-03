@@ -196,7 +196,7 @@ class InstallForm : Form {
     if (Brand.IsLore) {
       bool found = File.Exists(Path.Combine(Setup.Home, "settings.json"));
       var info = new LinkLabel { Left = 18, Top = y + 4, Width = 450, Height = 22 };
-      info.Text = found ? "Found your Initia Bard setup: pairing, face, mic and Stream Deck come along." : "New PC? Import a .loreconfig from your other PC first...";
+      info.Text = found ? "Found your " + Brand.OldApp + " setup: pairing, face, mic and Stream Deck come along." : "New PC? Import a .loreconfig from your other PC first...";
       if (!found) info.LinkClicked += delegate { if (ConfigTransfer.ImportWithDialog(null)) { info.Text = "Imported. Pair this PC after installing (Setup opens)."; face.Checked = FacePrefs.Load().on; } };
       else info.LinkArea = new LinkArea(0, 0);
       Controls.Add(info); y += 28; Height += 28;
@@ -252,7 +252,7 @@ public static class Handover {
       Directory.CreateDirectory(Setup.Home);
       File.WriteAllText(File_, v);
       k.DeleteValue(Brand.OtherRunValue);
-      BardApp.Log("Start with Windows moved from Initia Bard (" + v + ").");
+      BardApp.Log("Start with Windows moved from " + Brand.OldApp + " (" + v + ").");
     }
   }
   public static void GiveBackStartup() {
@@ -264,7 +264,7 @@ public static class Handover {
   // "Go back to Initia Bard": it starts with Windows again and runs now; Lore Desktop stops starting with Windows.
   public static bool BackToInitiaBard() {
     string exe = InitiaBardExe;
-    if (exe == null) { MessageBox.Show("Initia Bard isn't installed on this PC. Download InitiaBard.exe from github.com/TheTechPunk/initia-bard and run it.", Brand.Name); return false; }
+    if (exe == null) { MessageBox.Show(Brand.OldApp + " isn't installed on this PC. Download InitiaBard.exe from github.com/TheTechPunk/initia-bard and run it.", Brand.Name); return false; }
     if (Saved() == null) { Directory.CreateDirectory(Setup.Home); File.WriteAllText(File_, "\"" + exe + "\""); }
     GiveBackStartup();
     Setup.SetAutostart(false, null);

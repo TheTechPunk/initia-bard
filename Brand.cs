@@ -32,6 +32,11 @@ public static class Brand {
   public const string LogName = "initia-bard.log";
   public static string ExePath { get { return Application.ExecutablePath; } }
 #endif
+  // Director, 2026-12-03: the app is Lore; "Initia Bard" is now only the name of its Pocket Bard music component.
+  public const string MusicComponent = "Initia Bard";
+  public const string MusicLabel = "Initia Bard music, powered by Lore";
+  // What people call the old .NET Framework app (InitiaBard.exe) when Lore Desktop 2.0 talks about it.
+  public const string OldApp = "Lore Desktop 1.0 (Initia Bard)";
   public static string Version { get { return Major + "." + Minor + "." + BuildInfo.Build; } }
   // The other app's "Start with Windows" value: installing one hands Start with Windows over from the other.
   public const string OtherRunValue = IsLore ? "Initia Bard" : "Lore Desktop";
