@@ -18,10 +18,22 @@ static class Program {
     bool first;
     // Build check only (release.yml): shows Lore's face host on a test page, saves a screenshot, quits.
     if (args.Length >= 3 && args[0] == "--face-demo") { FaceDemo.Run(args[1], args[2]); return; }
-    bool updated = args.Contains("--updated");
+    // Install.cs: "--install" / "--uninstall" (Settings › Apps runs that one), each with "--quiet" for the build check.
+    if (args.Contains("--install") || args.Contains("--uninstall")) {
+      Application.EnableVisualStyles();
+      Environment.ExitCode = Installer.RunCommand(args); return;
+    }
+    bool updated = args.Contains("--updated"), handover = updated || args.Contains("--handover");
     using (var m = new Mutex(true, @"Local\InitiaBard", out first)) {
-      // Just updated: the old copy is still quitting, so wait for it.
-      if (!first && updated) { try { first = m.WaitOne(TimeSpan.FromSeconds(30)); } catch (AbandonedMutexException) { first = true; } }
+      // Just updated or installed: the old copy is still quitting, so wait for it.
+      if (!first && handover) { try { first = m.WaitOne(TimeSpan.FromSeconds(30)); } catch (AbandonedMutexException) { first = true; } }
+      // A copy outside the install folder: offers to install itself, or hands over to the installed copy.
+      if (!handover && !args.Contains("--here")) {
+        Application.EnableVisualStyles();
+        bool forwarded = false;
+        try { forwarded = Installer.OfferOrForward(!first); } catch (Exception e) { BardApp.Log("Install check failed: " + e.Message); }
+        if (forwarded) { if (first) m.ReleaseMutex(); return; }
+      }
       if (!first) { MessageBox.Show("Initia Bard is already running (look for its icon in the tray).", "Initia Bard"); return; }
       // Crashes are logged and queued for Initia (Reports.cs), then sent on the next start or poll.
       Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
@@ -29,7 +41,7 @@ static class Program {
       AppDomain.CurrentDomain.UnhandledException += (s, e) => { var x = e.ExceptionObject as Exception; if (x != null) { BardApp.Log("Crash: " + x); Reports.Add("crash", x); } };
       Application.EnableVisualStyles();
       Application.SetCompatibleTextRenderingDefault(false);
-      Application.Run(new BardApp(args.Contains("--setup"), updated));
+      Application.Run(new BardApp(args.Contains("--setup"), updated, args.Contains("--installed")));
     }
   }
 }
@@ -50,11 +62,13 @@ partial class BardApp : ApplicationContext {
   readonly ToolStripMenuItem updateItem = new ToolStripMenuItem("Check for updates");
   bool justUpdated, updating;
 
-  public BardApp(bool forceSetup, bool updated) {
+  public BardApp(bool forceSetup, bool updated, bool installed) {
     justUpdated = updated;
     settings = Setup.Load();
     PocketBard.Log = Log;
-    Log("Initia Bard " + Initia.Version + " started.");
+    Log("Initia Bard " + Initia.Version + " started" + (Installer.RunningInstalled ? " (installed)." : " from " + Installer.Self + "."));
+    // Installed: keep Settings › Apps showing the version that runs now (it changes with every self-update).
+    if (Installer.RunningInstalled) try { Installer.Register(); } catch (Exception e) { Log("Couldn't refresh the Settings › Apps entry: " + e.Message); }
     var menu = new ContextMenuStrip();
     menu.Items.Add(statusItem);
     menu.Items.Add(new ToolStripSeparator());
@@ -74,6 +88,7 @@ partial class BardApp : ApplicationContext {
     AddDeckMenu(menu);
     AddMicMenu(menu);
     AddFaceMenu(menu);
+    AddInstallMenu(menu);
     menu.Items.Add("Open log", null, delegate { try { Process.Start("notepad.exe", "\"" + Setup.LogFile + "\""); } catch { } });
     menu.Items.Add(new ToolStripSeparator());
     // Lore's music: which recording device (the virtual cable Pocket Bard plays into) Lore streams to the voice channel.
@@ -83,7 +98,7 @@ partial class BardApp : ApplicationContext {
     menu.Items.Add(musicItem);
     menu.Items.Add("Open Lore's ears log (table recording)", null, delegate { try { Process.Start("notepad.exe", "\"" + Ears.LogFile + "\""); } catch { } });
     menu.Items.Add(new ToolStripSeparator());
-    menu.Items.Add("Quit", null, delegate { tray.Visible = false; timer.Stop(); if (FaceOn) StopFace(); StopDeck(); Ears.Stop(); ExitThread(); });
+    menu.Items.Add("Quit", null, delegate { Quit(); });
     tray.ContextMenuStrip = menu;
     tray.DoubleClick += delegate { OpenSetup(); };
     SetIcon("grey", "Initia Bard: starting");
@@ -94,8 +109,34 @@ partial class BardApp : ApplicationContext {
     // Updates: a minute after start, then every hour.
     updateTimer.Interval = 60 * 1000;
     updateTimer.Tick += async delegate { updateTimer.Interval = 3600 * 1000; await CheckUpdate(false); if (initia != null) await Ears.Ensure(settings.url, Setup.Unprotect(settings.deviceKey)); };
-    if (justUpdated) { Log("Updated to " + Initia.Version + "."); tray.ShowBalloonTip(4000, "Initia Bard", "Updated to " + Initia.Version + ".", ToolTipIcon.Info); }
+    if (justUpdated) { Log("Updated to " + Initia.Version + "."); tray.ShowBalloonTip(4000, "Initia Bard", "Updated to " + Initia.Version + "." + (Installer.Installed ? "" : " New: install Lore properly (Start menu, uninstaller): right-click › Install on this PC..."), ToolTipIcon.Info); }
+    else if (installed) tray.ShowBalloonTip(6000, Installer.Title, "Installed. Find Lore in the Start menu; uninstall it from Settings › Apps.", ToolTipIcon.Info);
+    else if (!Installer.RunningInstalled && !Installer.Installed) tray.ShowBalloonTip(6000, "Initia Bard", "Install Lore properly (Start menu, uninstaller): right-click here › Install on this PC...", ToolTipIcon.Info);
     if (forceSetup || !Ready()) OpenSetup(); else Begin();
+  }
+
+  void Quit() { tray.Visible = false; timer.Stop(); if (FaceOn) StopFace(); StopDeck(); Ears.Stop(); ExitThread(); }
+
+  // Install.cs from the tray: "Install on this PC..." for a loose copy, "Uninstall..." for the installed one.
+  void AddInstallMenu(ContextMenuStrip menu) {
+    if (!Installer.RunningInstalled) {
+      menu.Items.Add("Install on this PC...", null, delegate {
+        using (var f = new InstallForm()) {
+          if (f.ShowDialog() != DialogResult.OK) return;
+          try { Installer.Install(f.Result); }
+          catch (Exception e) { Log("Install failed: " + e.Message); MessageBox.Show("Couldn't install: " + e.Message, Installer.Title); return; }
+        }
+        Quit();
+        Installer.StartInstalled("--installed");
+      });
+    } else {
+      menu.Items.Add("Uninstall...", null, delegate {
+        bool removeData;
+        using (var f = new UninstallForm()) { if (f.ShowDialog() != DialogResult.OK) return; removeData = f.RemoveData; }
+        Quit();
+        try { Installer.Uninstall(removeData); } catch (Exception e) { Log("Uninstall failed: " + e.Message); }
+      });
+    }
   }
 
   static void FillMusicMenu(ToolStripMenuItem parent) {
