@@ -68,6 +68,9 @@ public static class Mic {
     else if (!cfg.on && serving) StopServer();
     WriteEarsFile();
   }
+  // For the supervisor (module "mic"): the pipe thread is alive, and a full stop before it starts again.
+  public static bool Alive { get { var t = server; return serving && t != null && t.IsAlive; } }
+  public static void Restart() { StopServer(); var t = server; if (t != null) try { t.Join(3000); } catch { } }
   public static void Shutdown() { StopServer(); var cfg = Settings; if (cfg.on) { pipeName = null; WriteEarsFile(); } }
 
   static void WriteEarsFile() {

@@ -10,6 +10,7 @@ public static class Diag {
   static readonly ConcurrentQueue<Dictionary<string, object>> queue = new ConcurrentQueue<Dictionary<string, object>>();
   static int sending;
   public static bool On = true;
+  public static int Queued { get { return queue.Count; } }
 
   static long Ms() { return (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds; }
 
