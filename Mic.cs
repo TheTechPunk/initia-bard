@@ -121,7 +121,11 @@ public static class Mic {
       if (name == null) break;
       NamedPipeServerStream pipe = null;
       try {
+#if LORE_DESKTOP
+        pipe = NamedPipeServerStreamAcl.Create(name, PipeDirection.Out, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 0, 1 << 16, OnlyMe());
+#else
         pipe = new NamedPipeServerStream(name, PipeDirection.Out, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 0, 1 << 16, OnlyMe());
+#endif
         current = pipe;
         var wait = pipe.BeginWaitForConnection(null, null);
         while (serving && !wait.AsyncWaitHandle.WaitOne(500)) { }

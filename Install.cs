@@ -2,7 +2,7 @@
 //   - the exe goes to %LOCALAPPDATA%\Programs\Initia Bard\InitiaBard.exe (a folder the user owns, so it can still
 //     update itself in place, Updater.cs),
 //   - a Start menu shortcut and (optionally) a desktop shortcut named "Lore (Initia Bard)",
-//   - "Start with Windows" (HKCU Run "Initia Bard") pointing at the installed copy,
+//   - "Start with Windows" (HKCU Run Brand.Name) pointing at the installed copy,
 //   - an entry in Settings › Apps (HKCU ...\Uninstall\InitiaBard) whose Uninstall runs "InitiaBard.exe --uninstall",
 //   - Lore's face switched on (face.json), unless the Director unticks it.
 // Settings, pairing, Lore's ears and logs stay in %LOCALAPPDATA%\InitiaBard as before; uninstalling keeps them
@@ -22,21 +22,21 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 public static class Installer {
-  public const string Title = "Lore (Initia Bard)";
-  const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\InitiaBard";
+  public const string Title = Brand.ShortcutTitle;
+  const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\" + Brand.UninstallKey;
   static readonly string Lad = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-  public static readonly string Dir = Path.Combine(Lad, "Programs", "Initia Bard");
-  public static readonly string Exe = Path.Combine(Dir, "InitiaBard.exe");
+  public static readonly string Dir = Path.Combine(Lad, "Programs", Brand.InstallFolder);
+  public static readonly string Exe = Path.Combine(Dir, Brand.ExeFile);
   public static string StartMenuLink { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), Title + ".lnk"); } }
   public static string DesktopLink { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), Title + ".lnk"); } }
 
-  public static string Self { get { return Path.GetFullPath(Application.ExecutablePath); } }
+  public static string Self { get { return Path.GetFullPath(Brand.ExePath); } }
   public static bool Installed { get { return File.Exists(Exe); } }
   public static bool RunningInstalled { get { return string.Equals(Self, Path.GetFullPath(Exe), StringComparison.OrdinalIgnoreCase); } }
 
-  // The build number of an InitiaBard.exe on disk (build.cmd stamps it as the assembly version 2.1.<build>.0).
+  // The build number of this app's exe on disk, from its file version (<major>.<minor>.<build>.0); -1 if unknown.
   public static int BuildOf(string exe) {
-    try { var v = AssemblyName.GetAssemblyName(exe).Version; return v.Major == 2 ? v.Build : -1; } catch { return -1; }
+    try { var v = FileVersionInfo.GetVersionInfo(exe); return v.FileMajorPart == Brand.Major ? v.FileBuildPart : -1; } catch { return -1; }
   }
 
   public class Choices { public bool startMenu = true, desktop = true, autostart = true, face = true; }
@@ -54,6 +54,11 @@ public static class Installer {
     Link(DesktopLink, c.desktop);
     Register();
     Setup.SetAutostart(c.autostart, Exe);
+    if (Brand.IsLore) {
+      // Lore Desktop takes over Start with Windows from Initia Bard (remembered, so uninstalling gives it back).
+      if (c.autostart) Handover.TakeStartup();
+      try { ConfigTransfer.RegisterFileType(Exe); } catch (Exception e) { BardApp.Log("Couldn't register .loreconfig: " + e.Message); }
+    }
     var fp = FacePrefs.Load(); fp.on = c.face; fp.Save();
     BardApp.Log("Installed " + Initia.Version + " to " + Dir + (c.startMenu ? ", Start menu" : "") + (c.desktop ? ", desktop" : "") + (c.autostart ? ", starts with Windows" : "") + (c.face ? ", face on" : "") + ".");
   }
@@ -80,13 +85,14 @@ public static class Installer {
   // a few seconds later by a hidden cmd, because this exe may be running from it.
   public static void Uninstall(bool removeData) {
     int me = Process.GetCurrentProcess().Id;
-    foreach (var p in Process.GetProcessesByName("InitiaBard")) {
+    foreach (var p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(Brand.ExeFile))) {
       try { if (p.Id != me) { p.Kill(); p.WaitForExit(5000); } } catch { }
     }
     Ears.KillStale();
     try { if (File.Exists(StartMenuLink)) File.Delete(StartMenuLink); } catch { }
     try { if (File.Exists(DesktopLink)) File.Delete(DesktopLink); } catch { }
     try { Setup.SetAutostart(false, null); } catch { }
+    if (Brand.IsLore) { ConfigTransfer.UnregisterFileType(); Handover.GiveBackStartup(); }
     try { Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, false); } catch { }
     string cmd = "ping -n 3 127.0.0.1 >nul & rmdir /s /q \"" + Dir + "\"";
     if (removeData) cmd += " & rmdir /s /q \"" + Setup.Home + "\"";
@@ -124,6 +130,10 @@ public static class Installer {
   // "--install [--quiet]" / "--uninstall [--quiet] [--remove-data]". Returns the process exit code.
   public static int RunCommand(string[] args) {
     bool quiet = Array.IndexOf(args, "--quiet") >= 0;
+    // Build check and scripting: "--export-config <file>" / "--import-config <file>", no windows.
+    int ex = Array.IndexOf(args, "--export-config"), im = Array.IndexOf(args, "--import-config");
+    if (ex >= 0 && ex + 1 < args.Length) { try { ConfigTransfer.Export(args[ex + 1]); return 0; } catch (Exception e) { BardApp.Log("Export failed: " + e); return 2; } }
+    if (im >= 0 && im + 1 < args.Length) { try { ConfigTransfer.Import(args[im + 1]); return 0; } catch (Exception e) { BardApp.Log("Import failed: " + e); return 2; } }
     if (Array.IndexOf(args, "--uninstall") >= 0) {
       bool removeData = Array.IndexOf(args, "--remove-data") >= 0;
       if (!quiet) {
@@ -183,6 +193,14 @@ class InstallForm : Form {
     y = Box(desktop, "Desktop shortcut", true, y);
     y = Box(autostart, "Start when I sign in to Windows", true, y);
     y = Box(face, "Show Lore's face (Ctrl+Space to ask or note, click it to chat)", !File.Exists(FacePrefs.File) || FacePrefs.Load().on, y);
+    if (Brand.IsLore) {
+      bool found = File.Exists(Path.Combine(Setup.Home, "settings.json"));
+      var info = new LinkLabel { Left = 18, Top = y + 4, Width = 450, Height = 22 };
+      info.Text = found ? "Found your Initia Bard setup: pairing, face, mic and Stream Deck come along." : "New PC? Import a .loreconfig from your other PC first...";
+      if (!found) info.LinkClicked += delegate { if (ConfigTransfer.ImportWithDialog(null)) { info.Text = "Imported. Pair this PC after installing (Setup opens)."; face.Checked = FacePrefs.Load().on; } };
+      else info.LinkArea = new LinkArea(0, 0);
+      Controls.Add(info); y += 28; Height += 28;
+    }
     y += 14;
     var ok = new Button { Text = "Install", Left = 380, Top = y, Width = 90, DialogResult = DialogResult.OK };
     var later = new Button { Text = "Not now", Left = 284, Top = y, Width = 90, DialogResult = DialogResult.Cancel };
@@ -210,5 +228,46 @@ class UninstallForm : Form {
     var ok = new Button { Text = "Uninstall", Left = 380, Top = 132, Width = 90, DialogResult = DialogResult.OK };
     var no = new Button { Text = "Cancel", Left = 284, Top = 132, Width = 90, DialogResult = DialogResult.Cancel };
     Controls.Add(ok); Controls.Add(no); CancelButton = no;
+  }
+}
+
+// Lore Desktop and Initia Bard: which one starts with Windows, and going back (handover.json in the shared folder).
+public static class Handover {
+  const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+  static string File_ { get { return Path.Combine(Setup.Home, "handover.json"); } }
+  public static string InitiaBardExe {
+    get {
+      string p = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Initia Bard", "InitiaBard.exe");
+      if (File.Exists(p)) return p;
+      string saved = Saved(); if (saved != null) { saved = saved.Trim('"'); if (File.Exists(saved)) return saved; }
+      return null;
+    }
+  }
+  static string Saved() { try { return File.Exists(File_) ? File.ReadAllText(File_).Trim() : null; } catch { return null; } }
+  // Initia Bard's Run value moves into handover.json, so it doesn't start too.
+  public static void TakeStartup() {
+    using (var k = Registry.CurrentUser.CreateSubKey(RunKey)) {
+      var v = k.GetValue(Brand.OtherRunValue) as string;
+      if (v == null) return;
+      Directory.CreateDirectory(Setup.Home);
+      File.WriteAllText(File_, v);
+      k.DeleteValue(Brand.OtherRunValue);
+      BardApp.Log("Start with Windows moved from Initia Bard (" + v + ").");
+    }
+  }
+  public static void GiveBackStartup() {
+    string v = Saved();
+    if (v == null) return;
+    using (var k = Registry.CurrentUser.CreateSubKey(RunKey)) k.SetValue(Brand.OtherRunValue, v);
+    try { File.Delete(File_); } catch { }
+  }
+  // "Go back to Initia Bard": it starts with Windows again and runs now; Lore Desktop stops starting with Windows.
+  public static bool BackToInitiaBard() {
+    string exe = InitiaBardExe;
+    if (exe == null) { MessageBox.Show("Initia Bard isn't installed on this PC. Download InitiaBard.exe from github.com/TheTechPunk/initia-bard and run it.", Brand.Name); return false; }
+    if (Saved() == null) { Directory.CreateDirectory(Setup.Home); File.WriteAllText(File_, "\"" + exe + "\""); }
+    GiveBackStartup();
+    Setup.SetAutostart(false, null);
+    return true;
   }
 }

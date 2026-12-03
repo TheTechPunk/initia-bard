@@ -1,0 +1,38 @@
+// Which app this build is. One source, two builds:
+//   - InitiaBard.exe: .NET Framework 4.8, build.cmd (csc that ships with Windows). The fallback, self-updating as before.
+//   - Lore.exe ("Lore Desktop", LORE_DESKTOP defined): .NET 8, desktop/LoreDesktop.csproj, self-contained single file.
+// They share %LOCALAPPDATA%\InitiaBard (settings, pairing, ears, Stream Deck token) and the single-instance mutex, so
+// they never run at the same time and either one picks up where the other left off.
+using System;
+using System.Windows.Forms;
+
+public static class Brand {
+#if LORE_DESKTOP
+  public const bool IsLore = true;
+  public const string Name = "Lore Desktop";
+  public const string ExeFile = "Lore.exe";
+  public const int Major = 2, Minor = 0;
+  public const string ReleaseTag = "lore-desktop-latest";
+  public const string RunValue = "Lore Desktop";
+  public const string InstallFolder = "Lore Desktop";
+  public const string UninstallKey = "LoreDesktop";
+  public const string ShortcutTitle = "Lore Desktop";
+  public const string LogName = "lore-desktop.log";
+  public static string ExePath { get { return Environment.ProcessPath; } }
+#else
+  public const bool IsLore = false;
+  public const string Name = "Initia Bard";
+  public const string ExeFile = "InitiaBard.exe";
+  public const int Major = 2, Minor = 1;
+  public const string ReleaseTag = "initia-bard-latest";
+  public const string RunValue = "Initia Bard";
+  public const string InstallFolder = "Initia Bard";
+  public const string UninstallKey = "InitiaBard";
+  public const string ShortcutTitle = "Lore (Initia Bard)";
+  public const string LogName = "initia-bard.log";
+  public static string ExePath { get { return Application.ExecutablePath; } }
+#endif
+  public static string Version { get { return Major + "." + Minor + "." + BuildInfo.Build; } }
+  // The other app's "Start with Windows" value: installing one hands Start with Windows over from the other.
+  public const string OtherRunValue = IsLore ? "Initia Bard" : "Lore Desktop";
+}

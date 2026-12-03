@@ -12,7 +12,7 @@ public class InitiaException : Exception { public int Status; public InitiaExcep
 
 public class Initia {
   readonly string baseUrl; readonly string key;
-  public static readonly string Version = "2.1." + BuildInfo.Build; // the build number comes from build.cmd (BARD_BUILD)
+  public static readonly string Version = Brand.Version; // the build number comes from build.cmd (BARD_BUILD)
   static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 16 * 1024 * 1024 };
   static Initia() { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; }
   public Initia(string url, string deviceKey) { baseUrl = url.TrimEnd('/'); key = deviceKey; }
@@ -62,6 +62,7 @@ public class Initia {
   public Task<Dictionary<string, object>> LoreMark(Dictionary<string, object> body) { return SendAsync("POST", "/bard/lore/mark", body); }
   // Off the record (the same as /listen pause in Discord): {on: true|false} -> {ok, paused}.
   public Task<Dictionary<string, object>> LorePause(bool on) { return SendAsync("POST", "/bard/lore/pause", D("on", on)); }
+  public Task<Dictionary<string, object>> Diag(Dictionary<string, object> body) { return SendAsync("POST", "/bard/diag", body); }
   public Task<Dictionary<string, object>> LoreMarks() { return SendAsync("GET", "/bard/lore/marks", null); }
   // Lore's face (Face.cs): "the desktop app is running", every 30 s (initia src/desktop.js; fresh for 90 s).
   public Task<Dictionary<string, object>> Presence(Dictionary<string, object> body) { return SendAsync("POST", "/bard/lore/presence", body); }

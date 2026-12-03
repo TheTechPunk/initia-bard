@@ -32,7 +32,12 @@ public static class WebView2Setup {
   public const string SdkVersion = "1.0.2903.40";
   static string dir; static bool hooked;
   public static string Dir { get { return dir; } }
+#if LORE_DESKTOP
+  // .NET 8: the managed WebView2 DLLs come from NuGet inside the single file; only the native loader is written out.
+  static readonly string[] Files = { "WebView2Loader.dll" };
+#else
   static readonly string[] Files = { "Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll", "WebView2Loader.dll" };
+#endif
 
   // Writes the embedded DLLs (once per build) and lets .NET find them. Returns null, or why it couldn't.
   public static string Prepare() {
@@ -54,7 +59,7 @@ public static class WebView2Setup {
         }
         dir = d;
       }
-      if (!hooked) {
+      if (!hooked && !Brand.IsLore) {
         hooked = true;
         AppDomain.CurrentDomain.AssemblyResolve += (s, e) => {
           var name = new AssemblyName(e.Name).Name;
@@ -159,7 +164,7 @@ public class FaceWindow : Form {
     BackColor = Color.FromArgb(9, 17, 13);
     if (kind == FaceKind.Chat) {
       FormBorderStyle = FormBorderStyle.Sizable; MinimumSize = new Size(320, 360); Size = new Size(440, 640);
-      try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+      try { Icon = Icon.ExtractAssociatedIcon(Brand.ExePath); } catch { }
     } else {
       FormBorderStyle = FormBorderStyle.None; TopMost = true;
       Size = kind == FaceKind.Face ? new Size(56, 56) : new Size(560, 56);

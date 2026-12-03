@@ -1,0 +1,54 @@
+<!-- Lore Desktop (.NET 8): the same source as InitiaBard.exe (the .cs files one folder up), built with LORE_DESKTOP
+     defined into one self-contained Lore.exe. Build: dotnet publish desktop/LoreDesktop.csproj -c Release
+     (release.yml passes -p:LoreBuild=<n>). desktop/Json.cs stands in for System.Web.Extensions. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <AssemblyName>Lore</AssemblyName>
+    <RootNamespace></RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <DefineConstants>$(DefineConstants);LORE_DESKTOP</DefineConstants>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <ApplicationIcon>..\icon\lore-desktop.ico</ApplicationIcon>
+    <LoreBuild Condition="'$(LoreBuild)' == ''">0</LoreBuild>
+    <Version>2.0.$(LoreBuild)</Version>
+    <FileVersion>2.0.$(LoreBuild).0</FileVersion>
+    <Product>Lore Desktop</Product>
+    <Company>Initia</Company>
+    <AssemblyTitle>Lore Desktop</AssemblyTitle>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <PlatformTarget>x64</PlatformTarget>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);SYSLIB0014;SYSLIB0006;CA1416;CS0162;CS0168;CS0219;CS0414;CS0649;CS0169;CS1998;CS4014;WFAC010</NoWarn>
+    <WebView2Version>1.0.2903.40</WebView2Version>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\*.cs" Exclude="..\BuildInfo.cs" />
+    <Compile Include="Json.cs" />
+    <Compile Include="$(IntermediateOutputPath)LoreBuildInfo.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="$(WebView2Version)" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="..\icon\initia-bard-green.ico" LogicalName="initia-bard-green.ico" />
+    <EmbeddedResource Include="..\icon\initia-bard-amber.ico" LogicalName="initia-bard-amber.ico" />
+    <EmbeddedResource Include="..\icon\initia-bard-red.ico" LogicalName="initia-bard-red.ico" />
+    <EmbeddedResource Include="..\icon\initia-bard-grey.ico" LogicalName="initia-bard-grey.ico" />
+    <EmbeddedResource Include="$(NuGetPackageRoot)microsoft.web.webview2\$(WebView2Version)\runtimes\win-x64\native\WebView2Loader.dll" LogicalName="wv2.WebView2Loader.dll" />
+  </ItemGroup>
+  <!-- BuildInfo.Build = LoreBuild (InitiaBard.exe gets it from build.cmd instead). -->
+  <Target Name="LoreBuildInfo" BeforeTargets="CoreCompile">
+    <WriteLinesToFile File="$(IntermediateOutputPath)LoreBuildInfo.cs" Lines="public static class BuildInfo { public const int Build = $(LoreBuild)%3B }" Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
+</Project>

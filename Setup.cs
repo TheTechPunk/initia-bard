@@ -30,7 +30,7 @@ public class BardSettings {
 public static class Setup {
   public static readonly string Home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "InitiaBard");
   static readonly string SettingsFile = Path.Combine(Home, "settings.json");
-  public static readonly string LogFile = Path.Combine(Home, "initia-bard.log");
+  public static readonly string LogFile = Path.Combine(Home, Brand.LogName);
   public static readonly string JabDir = Path.Combine(Home, "jab");
   const string AccKey = @"Software\Microsoft\Windows NT\CurrentVersion\Accessibility";
   const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -108,14 +108,14 @@ public static class Setup {
 
   /* ---------- start with Windows ---------- */
   public static bool Autostart {
-    get { using (var k = Registry.CurrentUser.OpenSubKey(RunKey)) return k != null && k.GetValue("Initia Bard") != null; }
-    set { SetAutostart(value, System.Reflection.Assembly.GetExecutingAssembly().Location); }
+    get { using (var k = Registry.CurrentUser.OpenSubKey(RunKey)) return k != null && k.GetValue(Brand.RunValue) != null; }
+    set { SetAutostart(value, Brand.ExePath); }
   }
   // exe: the copy Windows starts (Install.cs points it at the installed one).
   public static void SetAutostart(bool on, string exe) {
     using (var k = Registry.CurrentUser.CreateSubKey(RunKey)) {
-      if (on) k.SetValue("Initia Bard", "\"" + exe + "\"");
-      else if (k.GetValue("Initia Bard") != null) k.DeleteValue("Initia Bard");
+      if (on) k.SetValue(Brand.RunValue, "\"" + exe + "\"");
+      else if (k.GetValue(Brand.RunValue) != null) k.DeleteValue(Brand.RunValue);
     }
   }
 }

@@ -19,7 +19,16 @@ static class Program {
     // Build check only (release.yml): shows Lore's face host on a test page, saves a screenshot, quits.
     if (args.Length >= 3 && args[0] == "--face-demo") { FaceDemo.Run(args[1], args[2]); return; }
     // Install.cs: "--install" / "--uninstall" (Settings › Apps runs that one), each with "--quiet" for the build check.
-    if (args.Contains("--install") || args.Contains("--uninstall")) {
+    // Double-clicked .loreconfig (ConfigTransfer.cs): import it, then start as usual (or tell the running copy's user).
+    int imp = Array.IndexOf(args, "--import");
+    if (imp >= 0 && imp + 1 < args.Length) {
+      Application.EnableVisualStyles();
+      bool running; using (var probe = new Mutex(false, @"Local\InitiaBard")) { running = !probe.WaitOne(0); if (!running) probe.ReleaseMutex(); }
+      if (running) { MessageBox.Show("Quit Lore Desktop or Initia Bard first (right-click its tray icon › Quit), then open the file again.", Brand.Name); return; }
+      ConfigTransfer.ImportWithDialog(args[imp + 1]);
+      args = new string[0];
+    }
+    if (args.Contains("--install") || args.Contains("--uninstall") || args.Contains("--export-config") || args.Contains("--import-config")) {
       Application.EnableVisualStyles();
       Environment.ExitCode = Installer.RunCommand(args); return;
     }
@@ -27,6 +36,15 @@ static class Program {
     using (var m = new Mutex(true, @"Local\InitiaBard", out first)) {
       // Just updated or installed: the old copy is still quitting, so wait for it.
       if (!first && handover) { try { first = m.WaitOne(TimeSpan.FromSeconds(30)); } catch (AbandonedMutexException) { first = true; } }
+      // Lore Desktop while Initia Bard runs: offer to close it and take over (same pairing, same folder).
+      if (!first && !handover && Brand.IsLore && Process.GetProcessesByName("InitiaBard").Length > 0) {
+        Application.EnableVisualStyles();
+        if (MessageBox.Show("Initia Bard is running. Close it and run Lore Desktop instead? Same pairing, same settings.", Brand.Name, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) {
+          foreach (var p in Process.GetProcessesByName("InitiaBard")) { try { p.Kill(); p.WaitForExit(5000); } catch { } }
+          Ears.KillStale();
+          try { first = m.WaitOne(TimeSpan.FromSeconds(10)); } catch (AbandonedMutexException) { first = true; }
+        } else return;
+      }
       // A copy outside the install folder: offers to install itself, or hands over to the installed copy.
       if (!handover && !args.Contains("--here")) {
         Application.EnableVisualStyles();
@@ -34,7 +52,7 @@ static class Program {
         try { forwarded = Installer.OfferOrForward(!first); } catch (Exception e) { BardApp.Log("Install check failed: " + e.Message); }
         if (forwarded) { if (first) m.ReleaseMutex(); return; }
       }
-      if (!first) { MessageBox.Show("Initia Bard is already running (look for its icon in the tray).", "Initia Bard"); return; }
+      if (!first) { MessageBox.Show("Lore Desktop or Initia Bard is already running (look for its icon in the tray).", Brand.Name); return; }
       // Crashes are logged and queued for Initia (Reports.cs), then sent on the next start or poll.
       Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
       Application.ThreadException += (s, e) => { BardApp.Log("Unexpected error: " + e.Exception); Reports.Add("unhandled-exception", e.Exception); };
@@ -60,16 +78,16 @@ partial class BardApp : ApplicationContext {
   SetupForm setupForm;
   readonly System.Windows.Forms.Timer updateTimer = new System.Windows.Forms.Timer();
   readonly ToolStripMenuItem updateItem = new ToolStripMenuItem("Check for updates");
-  bool justUpdated, updating;
+  bool justUpdated, updating; DateTime lastDiag = DateTime.MinValue;
 
   public BardApp(bool forceSetup, bool updated, bool installed) {
     justUpdated = updated;
     settings = Setup.Load();
     PocketBard.Log = Log;
-    Log("Initia Bard " + Initia.Version + " started" + (Installer.RunningInstalled ? " (installed)." : " from " + Installer.Self + "."));
+    Log(Brand.Name + " " + Initia.Version + " started" + (Installer.RunningInstalled ? " (installed)." : " from " + Installer.Self + "."));
     // Installed: keep Settings › Apps showing the version that runs now (it changes with every self-update).
     if (Installer.RunningInstalled) try { Installer.Register(); } catch (Exception e) { Log("Couldn't refresh the Settings › Apps entry: " + e.Message); }
-    // Right-click: quick commands first; the settings live under Settings (moving to Lore's Config tab).
+    // Right-click: quick commands first; settings under Settings (until the Config tab is final).
     var menu = new ContextMenuStrip();
     menu.Items.Add(statusItem);
     menu.Items.Add(new ToolStripSeparator());
@@ -109,7 +127,13 @@ partial class BardApp : ApplicationContext {
     sm.Items.Add(new ToolStripSeparator());
     sm.Items.Add("Open log", null, delegate { try { Process.Start("notepad.exe", "\"" + Setup.LogFile + "\""); } catch { } });
     sm.Items.Add("Open Lore's ears log (table recording)", null, delegate { try { Process.Start("notepad.exe", "\"" + Ears.LogFile + "\""); } catch { } });
+    sm.Items.Add(new ToolStripSeparator());
+    sm.Items.Add("Copy diagnostics", null, delegate { CopyDiagnostics(); });
+    sm.Items.Add("Export config...", null, delegate { ConfigTransfer.ExportWithDialog(); });
+    sm.Items.Add("Import config...", null, delegate { if (ConfigTransfer.ImportWithDialog(null)) Restart(); });
+    if (Brand.IsLore) sm.Items.Add("Go back to Initia Bard", null, delegate { if (Handover.BackToInitiaBard()) { Quit(); try { Process.Start(new ProcessStartInfo(Handover.InitiaBardExe, "--handover") { UseShellExecute = false }); } catch (Exception e) { Log("Couldn't start Initia Bard: " + e.Message); } } });
     AddInstallMenu(sm);
+    // Settings stay here until the Config tab is final (Director, 2026-12-03); then a single "Config..." replaces them.
     menu.Items.Add(settingsItem);
     menu.Items.Add(new ToolStripSeparator());
     updateItem.Text = "Check for updates (now " + Initia.Version + ")";
@@ -126,7 +150,7 @@ partial class BardApp : ApplicationContext {
     };
     tray.ContextMenuStrip = menu;
     tray.DoubleClick += delegate { OpenSetup(); };
-    SetIcon("grey", "Initia Bard: starting");
+    SetIcon("grey", Brand.Name + ": starting");
     tray.Visible = true;
 
     timer.Interval = Math.Max(1, settings.pollSeconds) * 1000;
@@ -134,9 +158,9 @@ partial class BardApp : ApplicationContext {
     // Updates: a minute after start, then every hour.
     updateTimer.Interval = 60 * 1000;
     updateTimer.Tick += async delegate { updateTimer.Interval = 3600 * 1000; await CheckUpdate(false); if (initia != null) await Ears.Ensure(settings.url, Setup.Unprotect(settings.deviceKey)); };
-    if (justUpdated) { Log("Updated to " + Initia.Version + "."); tray.ShowBalloonTip(4000, "Initia Bard", "Updated to " + Initia.Version + "." + (Installer.Installed ? "" : " New: install Lore properly (Start menu, uninstaller): right-click › Install on this PC..."), ToolTipIcon.Info); }
+    if (justUpdated) { Log("Updated to " + Initia.Version + "."); tray.ShowBalloonTip(4000, Brand.Name, "Updated to " + Initia.Version + "." + (Installer.Installed ? "" : " New: install Lore properly (Start menu, uninstaller): right-click › Install on this PC..."), ToolTipIcon.Info); }
     else if (installed) tray.ShowBalloonTip(6000, Installer.Title, "Installed. Find Lore in the Start menu; uninstall it from Settings › Apps.", ToolTipIcon.Info);
-    else if (!Installer.RunningInstalled && !Installer.Installed) tray.ShowBalloonTip(6000, "Initia Bard", "Install Lore properly (Start menu, uninstaller): right-click here › Install on this PC...", ToolTipIcon.Info);
+    else if (!Installer.RunningInstalled && !Installer.Installed) tray.ShowBalloonTip(6000, Brand.Name, "Install Lore properly (Start menu, uninstaller): right-click here › Install on this PC...", ToolTipIcon.Info);
     if (forceSetup || !Ready()) OpenSetup(); else Begin();
   }
 
@@ -149,6 +173,20 @@ partial class BardApp : ApplicationContext {
   }
   void OpenChat() { if (FaceOn) ShowChat(); else OpenInitia("/#/lore"); }
   void OpenInitia(string hash) { try { Process.Start(settings.url.TrimEnd('/') + hash); } catch (Exception e) { Log("Couldn't open Initia: " + e.Message); } }
+
+  // The last 300 log lines plus versions, for pasting into any Claude thread (the live stream is in Initia too).
+  void CopyDiagnostics() {
+    try {
+      var lines = File.Exists(Setup.LogFile) ? File.ReadAllLines(Setup.LogFile) : new string[0];
+      var text = Brand.Name + " " + Initia.Version + " on " + Environment.MachineName + " (" + Environment.OSVersion + ")\r\n" +
+        "Ears: " + Ears.State + " · Face: " + (FaceOn ? "on" : "off") + " · Stream Deck keys: " + (DeckOn ? "on" : "off") + " · Installed: " + Installer.RunningInstalled + "\r\n\r\n" +
+        string.Join("\r\n", lines.Skip(Math.Max(0, lines.Length - 300)));
+      Clipboard.SetText(text);
+      tray.ShowBalloonTip(2500, Brand.Name, "Diagnostics copied (last 300 log lines).", ToolTipIcon.Info);
+    } catch (Exception e) { Log("Copy diagnostics failed: " + e.Message); }
+  }
+
+  void Restart() { Quit(); try { Process.Start(new ProcessStartInfo(Brand.ExePath, "--handover") { UseShellExecute = false }); } catch (Exception e) { Log("Restart failed: " + e.Message); } }
 
   void Quit() { tray.Visible = false; timer.Stop(); if (FaceOn) StopFace(); StopDeck(); Ears.Stop(); ExitThread(); }
 
@@ -212,7 +250,7 @@ partial class BardApp : ApplicationContext {
     if (setupForm != null && !setupForm.IsDisposed) { setupForm.Activate(); return; }
     timer.Stop();
     setupForm = new SetupForm(settings, delegate { bridgeStarted = bridgeStarted || PbBridge.Ready; });
-    setupForm.FormClosed += delegate { settings = Setup.Load(); autoItem.Checked = Setup.Autostart; if (Ready()) Begin(); else SetIcon("grey", "Initia Bard: not set up (double-click)"); };
+    setupForm.FormClosed += delegate { settings = Setup.Load(); autoItem.Checked = Setup.Autostart; if (Ready()) Begin(); else SetIcon("grey", Brand.Name + ": not set up (double-click)"); };
     setupForm.Show();
   }
 
@@ -243,9 +281,10 @@ partial class BardApp : ApplicationContext {
       var cmod = r.ContainsKey("codexMod") ? r["codexMod"] as Dictionary<string, object> : null;
       if (cmod != null) await UpdateCodexMod(cmod);
       string what = now == null || !now.running ? "Pocket Bard closed" : (now.scene ?? "nothing playing") + (now.state != null ? " · " + now.state : "");
-      SetIcon(hwnd == 0 ? "amber" : "green", "Initia Bard: connected · " + what);
+      SetIcon(hwnd == 0 ? "amber" : "green", Brand.Name + ": connected · " + what);
       if (justUpdated) { justUpdated = false; Updater.Cleanup(); }
       var flush = Reports.Flush(initia); // queued error reports, in the background
+      if ((DateTime.Now - lastDiag).TotalSeconds >= 5) { lastDiag = DateTime.Now; var _d = Diag.Flush(initia); } // live diagnostics
       lastProblem = null;
     } catch (InitiaException e) {
       if (e.Status == 401) { Problem("Not paired any more: open Setup and pair again."); timer.Stop(); }
@@ -277,7 +316,7 @@ partial class BardApp : ApplicationContext {
       pbStuckAt = DateTime.Now;
       Reports.Add("pb-switch-failed", e, new Dictionary<string, string> { { "scene", scene }, { "state", state }, { "source", src }, { "pb_scene", now != null ? now.scene : null }, { "pb_running", now != null ? now.running.ToString() : null } });
       done["ok"] = false; done["error"] = e.Message;
-      tray.ShowBalloonTip(4000, "Initia Bard", "Couldn't play " + (scene ?? state) + ": " + e.Message, ToolTipIcon.Warning);
+      tray.ShowBalloonTip(4000, Brand.Name, "Couldn't play " + (scene ?? state) + ": " + e.Message, ToolTipIcon.Warning);
     }
     cueRunning = false; pbPendingUntil = DateTime.MinValue; PushDeck();
     await initia.Done(done);
@@ -306,12 +345,12 @@ partial class BardApp : ApplicationContext {
       File.Move(tmp, dest); tmp = null;
       Log("Portrait " + id + " saved to " + dest);
       done["ok"] = true; done["path"] = folder + "\\" + Path.GetFileName(dest);
-      tray.ShowBalloonTip(4000, "Initia Bard", "Saved portrait: " + folder + "\\" + Path.GetFileName(dest), ToolTipIcon.Info);
+      tray.ShowBalloonTip(4000, Brand.Name, "Saved portrait: " + folder + "\\" + Path.GetFileName(dest), ToolTipIcon.Info);
     } catch (Exception e) {
       Log("Portrait " + id + " failed: " + e.Message);
       if (tmp != null) try { File.Delete(tmp); } catch { }
       done["ok"] = false; done["error"] = e.Message;
-      tray.ShowBalloonTip(5000, "Initia Bard", "Couldn't save the portrait: " + e.Message, ToolTipIcon.Warning);
+      tray.ShowBalloonTip(5000, Brand.Name, "Couldn't save the portrait: " + e.Message, ToolTipIcon.Warning);
     }
     try { await initia.PortraitDone(done); } catch (Exception e) { Log("Portrait report failed: " + e.Message); }
   }
@@ -322,11 +361,11 @@ partial class BardApp : ApplicationContext {
     bool ok = Equals(done.ContainsKey("ok") ? done["ok"] : null, true);
     string v = Initia.S(done, "version");
     if (ok && done.ContainsKey("note")) Log("Codex mod: " + Initia.S(done, "note"));
-    else if (ok) { Log("Codex mod updated to " + v + " (" + Initia.S(done, "file") + ")"); tray.ShowBalloonTip(4000, "Initia Bard", "Codex mod updated to " + v + ". Codex reloads it in a moment.", ToolTipIcon.Info); }
+    else if (ok) { Log("Codex mod updated to " + v + " (" + Initia.S(done, "file") + ")"); tray.ShowBalloonTip(4000, Brand.Name, "Codex mod updated to " + v + ". Codex reloads it in a moment.", ToolTipIcon.Info); }
     else {
       Log("Codex mod update failed: " + Initia.S(done, "error"));
       Reports.Add("warn", "codex-mod-update-failed", Initia.S(done, "error"));
-      tray.ShowBalloonTip(5000, "Initia Bard", "Couldn't update the Codex mod: " + Initia.S(done, "error"), ToolTipIcon.Warning);
+      tray.ShowBalloonTip(5000, Brand.Name, "Couldn't update the Codex mod: " + Initia.S(done, "error"), ToolTipIcon.Warning);
     }
     try { await initia.CodexModInstalled(done); } catch (Exception e) { Log("Codex mod report failed: " + e.Message); }
   }
@@ -334,23 +373,23 @@ partial class BardApp : ApplicationContext {
   // Auto-update (Updater.cs). Downloads off the UI thread; swaps only between cues.
   async Task CheckUpdate(bool byHand) {
     if (updating) return;
-    if (initia == null) { if (byHand) tray.ShowBalloonTip(3000, "Initia Bard", "Finish Setup first.", ToolTipIcon.Info); return; }
+    if (initia == null) { if (byHand) tray.ShowBalloonTip(3000, Brand.Name, "Finish Setup first.", ToolTipIcon.Info); return; }
     updating = true;
     try {
       var u = await Updater.Fetch(initia);
-      if (u == null) { if (byHand) tray.ShowBalloonTip(3000, "Initia Bard", "Initia Bard " + Initia.Version + " is the latest.", ToolTipIcon.Info); return; }
+      if (u == null) { if (byHand) tray.ShowBalloonTip(3000, Brand.Name, Brand.Name + " " + Initia.Version + " is the latest.", ToolTipIcon.Info); return; }
       Log("Update " + u.version + " downloaded and verified.");
       for (int i = 0; busy && i < 30; i++) await Task.Delay(1000);
       if (busy) { Log("Update waits: still busy."); return; }
       busy = true; timer.Stop();
-      tray.ShowBalloonTip(3000, "Initia Bard", "Updating to " + u.version + "...", ToolTipIcon.Info);
+      tray.ShowBalloonTip(3000, Brand.Name, "Updating to " + u.version + "...", ToolTipIcon.Info);
       try { Updater.Install(u, BuildInfo.Build); }
       catch (Exception e) {
         busy = false; timer.Start();
         string where = e is UnauthorizedAccessException ? " Move InitiaBard.exe to a folder you own (Downloads or Documents) and start it from there." : "";
         Log("Update failed: " + e.Message);
         Reports.Add("update-install-failed", e, new Dictionary<string, string> { { "to", u.version } });
-        tray.ShowBalloonTip(6000, "Initia Bard", "Couldn't install " + u.version + ": " + e.Message + where, ToolTipIcon.Warning);
+        tray.ShowBalloonTip(6000, Brand.Name, "Couldn't install " + u.version + ": " + e.Message + where, ToolTipIcon.Warning);
         return;
       }
       Log("Restarting as " + u.version + ".");
@@ -360,7 +399,7 @@ partial class BardApp : ApplicationContext {
       var ie = e as InitiaException;
       if (ie != null && ie.Status == 503 && !byHand) return; // updates not set up in Initia yet: stay quiet
       if (ie == null || ie.Status != 0) Reports.Add("update-check-failed", e); // not for "offline"
-      if (byHand) tray.ShowBalloonTip(5000, "Initia Bard", "Update check failed: " + e.Message, ToolTipIcon.Warning);
+      if (byHand) tray.ShowBalloonTip(5000, Brand.Name, "Update check failed: " + e.Message, ToolTipIcon.Warning);
     } finally { updating = false; }
   }
 
@@ -369,39 +408,39 @@ partial class BardApp : ApplicationContext {
     timer.Interval = Math.Min(30000, Math.Max(settings.pollSeconds * 1000, 2000 * failures));
     if (msg != lastProblem) Log("Problem: " + msg);
     lastProblem = msg;
-    SetIcon("red", "Initia Bard: " + Trim(msg, 50));
-    if (failures >= 3 && !warnedOffline) { warnedOffline = true; Reports.Add("warn", "poll-failed", msg); tray.ShowBalloonTip(4000, "Initia Bard", msg, ToolTipIcon.Warning); }
+    SetIcon("red", Brand.Name + ": " + Trim(msg, 50));
+    if (failures >= 3 && !warnedOffline) { warnedOffline = true; Reports.Add("warn", "poll-failed", msg); tray.ShowBalloonTip(4000, Brand.Name, msg, ToolTipIcon.Warning); }
   }
-  void Problem(string msg) { Log(msg); SetIcon("red", "Initia Bard: " + Trim(msg, 50)); tray.ShowBalloonTip(5000, "Initia Bard", msg, ToolTipIcon.Warning); }
+  void Problem(string msg) { Log(msg); SetIcon("red", Brand.Name + ": " + Trim(msg, 50)); tray.ShowBalloonTip(5000, Brand.Name, msg, ToolTipIcon.Warning); }
 
   void CheckNow() {
-    if (busy || !bridgeStarted) { tray.ShowBalloonTip(3000, "Initia Bard", bridgeStarted ? "Busy, try again in a moment." : "Finish Setup first.", ToolTipIcon.Info); return; }
+    if (busy || !bridgeStarted) { tray.ShowBalloonTip(3000, Brand.Name, bridgeStarted ? "Busy, try again in a moment." : "Finish Setup first.", ToolTipIcon.Info); return; }
     busy = true;
     try {
       long hwnd = PocketBard.Window();
-      if (hwnd == 0) { tray.ShowBalloonTip(3000, "Initia Bard", "Pocket Bard is not open.", ToolTipIcon.Info); return; }
+      if (hwnd == 0) { tray.ShowBalloonTip(3000, Brand.Name, "Pocket Bard is not open.", ToolTipIcon.Info); return; }
       now = PocketBard.Read(hwnd); lastRead = DateTime.Now;
-      tray.ShowBalloonTip(4000, "Initia Bard", "Pocket Bard: " + (now.scene ?? "nothing playing") + (now.state != null ? ", " + now.state : "") + ". " + PocketBard.SceneList.Count + " scenes seen.", ToolTipIcon.Info);
-    } catch (Exception e) { tray.ShowBalloonTip(4000, "Initia Bard", e.Message, ToolTipIcon.Warning); }
+      tray.ShowBalloonTip(4000, Brand.Name, "Pocket Bard: " + (now.scene ?? "nothing playing") + (now.state != null ? ", " + now.state : "") + ". " + PocketBard.SceneList.Count + " scenes seen.", ToolTipIcon.Info);
+    } catch (Exception e) { tray.ShowBalloonTip(4000, Brand.Name, e.Message, ToolTipIcon.Warning); }
     finally { busy = false; }
   }
 
   void Rescan() {
-    if (busy || !bridgeStarted) { tray.ShowBalloonTip(3000, "Initia Bard", bridgeStarted ? "Busy, try again in a moment." : "Finish Setup first.", ToolTipIcon.Info); return; }
+    if (busy || !bridgeStarted) { tray.ShowBalloonTip(3000, Brand.Name, bridgeStarted ? "Busy, try again in a moment." : "Finish Setup first.", ToolTipIcon.Info); return; }
     busy = true;
-    tray.ShowBalloonTip(4000, "Initia Bard", "Scanning Pocket Bard's library. This takes about 5 minutes; nothing will play. Making Pocket Bard's window tall finds more.", ToolTipIcon.Info);
+    tray.ShowBalloonTip(4000, Brand.Name, "Scanning Pocket Bard's library. This takes about 5 minutes; nothing will play. Making Pocket Bard's window tall finds more.", ToolTipIcon.Info);
     try {
       var c = PocketBard.Catalog(Initia.Version);
       try { File.WriteAllText(Path.Combine(Setup.Home, "pb-catalog.json"), new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(c)); } catch { }
       pendingCatalog = c; // sent on the next poll, off the UI thread
       var scenes = c.ContainsKey("scenes") ? ((System.Collections.ICollection)c["scenes"]).Count : 0;
       Log("Catalog: " + scenes + " scenes.");
-    } catch (Exception e) { Log("Catalog failed: " + e.Message); Reports.Add("catalog-failed", e); tray.ShowBalloonTip(5000, "Initia Bard", "Library scan failed: " + e.Message, ToolTipIcon.Warning); }
+    } catch (Exception e) { Log("Catalog failed: " + e.Message); Reports.Add("catalog-failed", e); tray.ShowBalloonTip(5000, Brand.Name, "Library scan failed: " + e.Message, ToolTipIcon.Warning); }
     finally { busy = false; }
   }
   async Task SendCatalog(Dictionary<string, object> c) {
-    try { var r = await initia.Catalog(c); Log("Catalog sent: " + Initia.S(r, "scenes") + " scenes."); tray.ShowBalloonTip(4000, "Initia Bard", "Library sent to Initia: " + Initia.S(r, "scenes") + " scenes.", ToolTipIcon.Info); }
-    catch (Exception e) { Log("Catalog upload failed: " + e.Message); Reports.Add("catalog-upload-failed", e); tray.ShowBalloonTip(6000, "Initia Bard", "Couldn't send the library to Initia: " + e.Message, ToolTipIcon.Warning); }
+    try { var r = await initia.Catalog(c); Log("Catalog sent: " + Initia.S(r, "scenes") + " scenes."); tray.ShowBalloonTip(4000, Brand.Name, "Library sent to Initia: " + Initia.S(r, "scenes") + " scenes.", ToolTipIcon.Info); }
+    catch (Exception e) { Log("Catalog upload failed: " + e.Message); Reports.Add("catalog-upload-failed", e); tray.ShowBalloonTip(6000, Brand.Name, "Couldn't send the library to Initia: " + e.Message, ToolTipIcon.Warning); }
   }
 
   // Initia has no library scan: send the last one saved on this PC, or ask for a Re-scan (it clicks Pocket Bard's
@@ -415,7 +454,7 @@ partial class BardApp : ApplicationContext {
       }
     } catch (Exception e) { Log("Saved catalog unreadable: " + e.Message); }
     Log("Initia has no library scan and none is saved here.");
-    tray.ShowBalloonTip(8000, "Initia Bard", "Initia doesn't have your full Pocket Bard library yet. Right-click this icon and choose Re-scan Pocket Bard library (about 5 minutes, nothing plays).", ToolTipIcon.Info);
+    tray.ShowBalloonTip(8000, Brand.Name, "Initia doesn't have your full Pocket Bard library yet. Right-click this icon and choose Re-scan Pocket Bard library (about 5 minutes, nothing plays).", ToolTipIcon.Info);
   }
 
   // The per-scene sound catalogue (ambience rows under Environment/Mood/Action, variations, one-shots) lives in
@@ -454,7 +493,7 @@ partial class BardApp : ApplicationContext {
   void SetIcon(string state, string tip) {
     tray.Icon = BardIcon(state, SystemInformation.SmallIconSize);
     tray.Text = Trim(tip, 63);
-    statusItem.Text = Trim(tip.Replace("Initia Bard: ", ""), 70);
+    statusItem.Text = Trim(tip.Replace(Brand.Name + ": ", ""), 70);
   }
 
   public static void Log(string msg) {
@@ -463,6 +502,7 @@ partial class BardApp : ApplicationContext {
       if (File.Exists(Setup.LogFile) && new FileInfo(Setup.LogFile).Length > 1024 * 1024) File.Copy(Setup.LogFile, Setup.LogFile + ".old", true);
       if (File.Exists(Setup.LogFile + ".old") && File.Exists(Setup.LogFile) && new FileInfo(Setup.LogFile).Length > 1024 * 1024) File.Delete(Setup.LogFile);
       File.AppendAllText(Setup.LogFile, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + msg + Environment.NewLine);
+      Diag.Add(msg);
     } catch { }
   }
 }
@@ -545,7 +585,7 @@ class SetupForm : Form {
       if (Setup.BridgeDllFolder(s) == null) { s.jabDir = Setup.CopyBridgeDll(PocketBard.InstallFolder()); Setup.Save(s); BardApp.Log("Bridge DLL copied to " + s.jabDir); }
       if (!PbBridge.Ready && PocketBard.Window() != 0) {
         try { PbBridge.Start(Setup.BridgeDllFolder(s)); onBridge(); if (PbBridge.Walk(PocketBard.Window()) != null) throw new Exception("restart"); }
-        catch { MessageBox.Show(this, "Now close Pocket Bard completely and open it again, then press Check.", "Initia Bard"); }
+        catch { MessageBox.Show(this, "Now close Pocket Bard completely and open it again, then press Check.", Brand.Name); }
       }
     } catch (Exception e) { Bad(jabStatus, e.Message); return; }
     CheckBridge();

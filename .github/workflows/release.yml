@@ -152,3 +152,119 @@ jobs:
           gh release delete initia-bard-latest --yes --cleanup-tag || true
           gh release create initia-bard-latest InitiaBard.exe LoreEars.zip InitiaLore.streamDeckPlugin version.json \
             --title "Initia Bard 2.1.$BARD_BUILD" --notes "Built from ${GITHUB_SHA::7}. Download InitiaBard.exe and run it: it offers to install itself (Start menu, Start with Windows, Settings › Apps uninstaller). Installed copies update themselves within 6 hours. Stream Deck: double-click InitiaLore.streamDeckPlugin to install Lore's keys." --latest
+
+  # Lore Desktop 2.0 (Initia Bard is 1.0): the same source on .NET 8 (desktop/LoreDesktop.csproj), one self-contained Lore.exe, released as
+  # "lore-desktop-latest". Installed copies update themselves from there; Initia Bard keeps its own release.
+  lore-desktop:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Build Lore.exe
+        shell: bash
+        run: |
+          echo "LORE_BUILD=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+          dotnet publish desktop/LoreDesktop.csproj -c Release -p:LoreBuild=$GITHUB_RUN_NUMBER -o out
+          cp out/Lore.exe Lore.exe
+          ls -la out
+      - name: Check Lore Desktop starts its code without WebView2
+        shell: powershell
+        run: |
+          $p = Start-Process .\Lore.exe -ArgumentList '--export-config',"$env:RUNNER_TEMP\empty.loreconfig" -PassThru -Wait
+          if ($p.ExitCode -ne 0) { Get-Content "$env:LOCALAPPDATA\InitiaBard\lore-desktop.log" -ErrorAction SilentlyContinue; throw "Lore.exe --export-config exited $($p.ExitCode)" }
+          "Lore.exe runs"
+      - name: Check config export and import
+        shell: powershell
+        run: |
+          $home_ = "$env:LOCALAPPDATA\InitiaBard"; New-Item -ItemType Directory -Force $home_ | Out-Null
+          Set-Content "$home_\settings.json" '{"url":"https://app.initia-ds.com","deviceName":"CI-PC","deviceKey":"SECRET-ENCRYPTED","deviceId":"dev1","jabDir":"C:\\jab","pollSeconds":2,"localApi":true,"portraitsDir":"D:\\P"}' -Encoding ascii
+          Set-Content "$home_\face.json" '{"on":true,"right":1200,"bottom":800}' -Encoding ascii
+          Set-Content "$home_\mic-settings.json" '{"on":true,"device":"Shure","beepLocal":true}' -Encoding ascii
+          $f = "$env:RUNNER_TEMP\ci.loreconfig"
+          $p = Start-Process .\Lore.exe -ArgumentList '--export-config',$f -PassThru -Wait
+          if ($p.ExitCode -ne 0) { Get-Content "$home_\lore-desktop.log"; throw "export exited $($p.ExitCode)" }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $z = [IO.Compression.ZipFile]::OpenRead($f); $names = $z.Entries | ForEach-Object Name
+          $s = (New-Object IO.StreamReader(($z.Entries | Where-Object Name -eq 'settings.json').Open())).ReadToEnd(); $z.Dispose()
+          if ($s.Contains('SECRET') -or $s.Contains('deviceId') -or $s.Contains('jab')) { throw "export leaked PC-only values: $s" }
+          foreach ($n in 'manifest.json','settings.json','face.json','mic-settings.json') { if ($names -notcontains $n) { throw "export missing $n" } }
+          # A new PC: no key here; the import brings the rest and keeps no key.
+          Set-Content "$home_\settings.json" '{"deviceKey":"OTHER-PC-KEY","deviceId":"dev2"}' -Encoding ascii
+          Remove-Item "$home_\face.json"
+          $p = Start-Process .\Lore.exe -ArgumentList '--import-config',$f -PassThru -Wait
+          if ($p.ExitCode -ne 0) { Get-Content "$home_\lore-desktop.log"; throw "import exited $($p.ExitCode)" }
+          $after = Get-Content "$home_\settings.json" -Raw
+          if (-not $after.Contains('OTHER-PC-KEY') -or -not $after.Contains('dev2')) { throw "import dropped this PC's pairing: $after" }
+          if (-not $after.Contains('portraitsDir') -or -not $after.Contains('"localApi":true')) { throw "import lost settings: $after" }
+          if (-not (Get-Content "$home_\face.json" -Raw).Contains('1200')) { throw "face not imported" }
+          "export/import OK"
+      - name: Check Lore Desktop install and uninstall
+        shell: powershell
+        run: |
+          $dir = "$env:LOCALAPPDATA\Programs\Lore Desktop"; $exe = "$dir\Lore.exe"
+          $uk = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\LoreDesktop'; $rk = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+          $sm = [Environment]::GetFolderPath('Programs') + '\Lore Desktop.lnk'; $dt = [Environment]::GetFolderPath('DesktopDirectory') + '\Lore Desktop.lnk'
+          New-Item -Force $rk | Out-Null; Set-ItemProperty $rk 'Initia Bard' '"C:\somewhere\InitiaBard.exe"'
+          $p = Start-Process .\Lore.exe -ArgumentList '--install','--quiet' -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "install exited $($p.ExitCode)" }
+          if ((Get-FileHash $exe).Hash -ne (Get-FileHash .\Lore.exe).Hash) { throw "installed exe differs" }
+          $v = (Get-Item $exe).VersionInfo
+          if ($v.ProductName -ne 'Lore Desktop' -or $v.FileBuildPart -ne [int]$env:LORE_BUILD) { throw "version info wrong: $($v | Out-String)" }
+          foreach ($l in $sm, $dt) { if (-not (Test-Path $l)) { throw "no shortcut $l" } ; $t = (New-Object -ComObject WScript.Shell).CreateShortcut($l).TargetPath; if ($t -ne $exe) { throw "$l points at $t" } }
+          $u = Get-ItemProperty $uk
+          if ($u.DisplayVersion -ne "2.0.$env:LORE_BUILD" -or $u.DisplayName -ne 'Lore Desktop') { throw "Apps entry wrong: $($u | Out-String)" }
+          $run = Get-ItemProperty $rk
+          if ($run.'Lore Desktop' -ne "`"$exe`"") { throw "Start with Windows not pointing at Lore Desktop" }
+          if ($run.'Initia Bard') { throw "Initia Bard still starts with Windows too" }
+          if ((Get-ItemProperty 'HKCU:\Software\Classes\LoreDesktop.Config\shell\open\command').'(default)' -ne "`"$exe`" --import `"%1`"") { throw ".loreconfig not registered" }
+          "installed OK"
+          $p = Start-Process $exe -ArgumentList '--uninstall','--quiet' -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "uninstall exited $($p.ExitCode)" }
+          Start-Sleep 8
+          if (Test-Path $dir) { throw "$dir still there" }
+          foreach ($l in $sm, $dt) { if (Test-Path $l) { throw "$l still there" } }
+          if (Test-Path $uk) { throw "Apps entry still there" }
+          $run = Get-ItemProperty $rk
+          if ($run.'Lore Desktop') { throw "Lore Desktop still starts with Windows" }
+          if ($run.'Initia Bard' -ne '"C:\somewhere\InitiaBard.exe"') { throw "Initia Bard's Start with Windows not given back" }
+          if (Test-Path 'HKCU:\Software\Classes\LoreDesktop.Config') { throw ".loreconfig still registered" }
+          "uninstalled OK"
+      - name: Check Lore's face host in Lore Desktop
+        continue-on-error: true
+        shell: powershell
+        run: |
+          $srv = Start-Process node -ArgumentList 'facedemo/serve.mjs' -PassThru
+          Start-Sleep 2
+          $p = Start-Process .\Lore.exe -ArgumentList '--face-demo','http://127.0.0.1:8799',"$PWD\lore-face-demo.png" -PassThru
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); "face demo timed out" }
+          Stop-Process $srv -ErrorAction SilentlyContinue
+          $log = (Get-Content lore-face-demo.png.txt -ErrorAction SilentlyContinue)
+          "::notice title=Lore face host::" + ($log -join ' | ')
+          if (-not (Test-Path lore-face-demo.png)) { throw "no screenshot" }
+      - name: Version info
+        shell: bash
+        run: |
+          sha=$(sha256sum Lore.exe | cut -d' ' -f1); size=$(stat -c %s Lore.exe)
+          printf '{"app":"Lore Desktop","version":"2.0.%s","build":%s,"size":%s,"sha256":"%s","commit":"%s"}\n' "$LORE_BUILD" "$LORE_BUILD" "$size" "$sha" "${GITHUB_SHA::7}" > version.json
+          cat version.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: LoreDesktop
+          path: |
+            Lore.exe
+            version.json
+            lore-face-demo.png
+            lore-face-demo.png.txt
+          if-no-files-found: ignore
+      - name: Publish Lore Desktop release
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete lore-desktop-latest --yes --cleanup-tag || true
+          gh release create lore-desktop-latest Lore.exe version.json --latest=false \
+            --title "Lore Desktop 2.0.$LORE_BUILD" --notes "Built from ${GITHUB_SHA::7}. Download Lore.exe and run it: it installs itself (Start menu, Start with Windows, Settings › Apps uninstaller), takes over from Initia Bard with the same pairing and settings, and updates itself. Initia Bard stays installed as the fallback (Lore tray › Settings › Go back to Initia Bard)."

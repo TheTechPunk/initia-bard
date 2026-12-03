@@ -7,3 +7,7 @@ ears/InitiaBard/
 ears/model
 wv2/
 ears/kws-model
+desktop/bin/
+desktop/obj/
+out/
+Lore.exe

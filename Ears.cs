@@ -42,7 +42,7 @@ public static class Ears {
 
   static bool InstallIfNeeded() {
     Dictionary<string, object> info;
-    var req = (HttpWebRequest)WebRequest.Create(Updater.Release + "version.json");
+    var req = (HttpWebRequest)WebRequest.Create(Updater.BardRelease + "version.json");
     req.UserAgent = "InitiaBard/" + Initia.Version; req.Timeout = 30000;
     using (var res = (HttpWebResponse)req.GetResponse()) using (var r = new StreamReader(res.GetResponseStream(), Encoding.UTF8))
       info = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(r.ReadToEnd());
@@ -52,7 +52,7 @@ public static class Ears {
     if (File.Exists(Marker) && File.ReadAllText(Marker).Trim() == sha && File.Exists(Path.Combine(Dir, "node.exe"))) return false;
     Directory.CreateDirectory(Updater.Dir);
     string zip = Path.Combine(Updater.Dir, "LoreEars.zip");
-    var dl = (HttpWebRequest)WebRequest.Create(Updater.Release + "LoreEars.zip");
+    var dl = (HttpWebRequest)WebRequest.Create(Updater.BardRelease + "LoreEars.zip");
     dl.UserAgent = "InitiaBard/" + Initia.Version; dl.Timeout = 60000; dl.ReadWriteTimeout = 300000;
     using (var res = (HttpWebResponse)dl.GetResponse()) using (var s = res.GetResponseStream()) using (var f = File.Create(zip)) s.CopyTo(f);
     string bad = Updater.Check(zip, size, sha);
