@@ -379,21 +379,27 @@ static class FaceDemo {
       IntPtr rgn; var b = f.Shape(list, anchor, out rgn); f.ApplyShape(b, rgn);
       log.Add("placed " + b + " at scale " + f.DpiScale);
     };
+    // Two corner shots: as screen sharing sees it (the face must be missing), then with capture allowed (it must show).
+    int cw = Math.Min(560, wa.Width), ch = Math.Min(160, wa.Height);
+    Action<string> grab = (file) => {
+      using (var bmp = new Bitmap(cw, ch)) {
+        using (var g = Graphics.FromImage(bmp)) g.CopyFromScreen(wa.Right - cw, wa.Bottom - ch, 0, 0, bmp.Size);
+        bmp.Save(file, System.Drawing.Imaging.ImageFormat.Png);
+      }
+    };
     var quit = new Timer { Interval = 12000 };
     quit.Tick += delegate {
       quit.Stop();
-      try {
-        var r = w.ScreenRect();
-        // The bottom-right corner, where the face lives (small enough to read back from the build's log).
-        int cw = Math.Min(560, wa.Width), ch = Math.Min(160, wa.Height);
-        using (var bmp = new Bitmap(cw, ch)) {
-          using (var g = Graphics.FromImage(bmp)) g.CopyFromScreen(wa.Right - cw, wa.Bottom - ch, 0, 0, bmp.Size);
-          bmp.Save(shot, System.Drawing.Imaging.ImageFormat.Png);
-        }
-        log.Add("window " + r);
-      } catch (Exception e) { log.Add("screenshot failed: " + e.Message); }
-      File.WriteAllLines(shot + ".txt", log);
-      w.Quitting = true; w.Close(); Application.Exit();
+      try { grab(shot.Replace(".png", "-shared.png")); log.Add("window " + w.ScreenRect()); } catch (Exception e) { log.Add("screenshot failed: " + e.Message); }
+      try { Native.SetWindowDisplayAffinity(w.Handle, 0); } catch { }
+      var after = new Timer { Interval = 800 };
+      after.Tick += delegate {
+        after.Stop();
+        try { grab(shot); } catch (Exception e) { log.Add("screenshot failed: " + e.Message); }
+        File.WriteAllLines(shot + ".txt", log);
+        w.Quitting = true; w.Close(); Application.Exit();
+      };
+      after.Start();
     };
     var start = new Timer { Interval = 50 };
     start.Tick += async delegate {
