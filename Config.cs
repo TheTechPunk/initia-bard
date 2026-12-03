@@ -128,6 +128,7 @@ partial class BardApp {
       case "pb.rescan": Rescan(); return "Re-scanning Pocket Bard's library (about 5 minutes).";
       case "update": { var _ = CheckUpdateFromConfig(); return "Checking for updates."; }
       case "setup": OpenSetup(); return null;
+      case "friday": ShowFridayCheck(); return null; // Welcome.cs: "Ready for Friday?"
       case "beep": Mic.Beep(); return null;
       case "log": OpenText(Setup.LogFile); return null;
       case "earslog": OpenText(Ears.LogFile); return null;

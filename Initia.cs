@@ -66,6 +66,8 @@ public class Initia {
   public Task<Dictionary<string, object>> LoreMarks() { return SendAsync("GET", "/bard/lore/marks", null); }
   // Lore's face (Face.cs): "the desktop app is running", every 30 s (initia src/desktop.js; fresh for 90 s).
   public Task<Dictionary<string, object>> Presence(Dictionary<string, object> body) { return SendAsync("POST", "/bard/lore/presence", body); }
+  // What the face shows, including the server's pre-flight checks and the next game ("Ready for Friday?", Welcome.cs).
+  public Task<Dictionary<string, object>> DesktopFeed() { return SendAsync("GET", "/bard/desktop/feed", null); }
   public Task<Dictionary<string, object>> UndoLast() { return SendAsync("POST", "/bard/lore/undo-last", D("source", "deck")); }
 
   public Task<Dictionary<string, object>> UpdateInfo() { return SendAsync("GET", "/bard/update", null); }
