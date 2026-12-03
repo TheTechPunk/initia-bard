@@ -34,3 +34,59 @@ test("the end of a sentence is found about half a second after the words stop, f
   const after = finals[0].at - spokeEnd;
   assert.ok(after >= TRAILING_MS - 100 && after <= TRAILING_MS + 400, `ended ${after} ms after the words`);
 });
+
+// A recognizer that "hears" a script: each feed() moves to the next words; an endpoint when the script says so.
+function scripted(script) {
+  let i = -1, pending = null;
+  return {
+    createStream: () => ({ acceptWaveform: ({ samples }) => { if (samples.some((x) => x !== 0)) { i++; pending = script[i]; } } }),
+    isReady: () => false, decode: () => {},
+    getResult: () => ({ text: pending?.text || "" }),
+    isEndpoint: () => !!pending?.end && pending.endNow?.(),
+    reset: () => { pending = null; },
+  };
+}
+
+test("two steps: 'Hey Lore', a pause, the ready beep, then the order arrives as one sentence", async () => {
+  const { wakeOnly, READY_MS } = await import("./localear.mjs");
+  assert.equal(wakeOnly("hey lore"), true); assert.equal(wakeOnly("heylore"), true); assert.equal(wakeOnly("hey laura"), true);
+  assert.equal(wakeOnly("hey lore play tavern"), false); assert.equal(wakeOnly("the lore"), false);
+  let clock = 1000, endNow = false;
+  const rec = scripted([{ text: "HEY LORE", end: true, endNow: () => endNow }, { text: "DEAL FIVE DAMAGE TO THORN", end: true, endNow: () => endNow }]);
+  const ready = [], finals = [];
+  const ear = new LocalEar(rec, { onReady: (t) => ready.push({ t, at: clock }), onFinal: (f) => finals.push(f), now: () => clock });
+  const loud = new Float32Array(960).fill(0.1);
+  ear.feed(loud); const saidAt = clock;
+  for (let k = 0; k < 10; k++) { clock += 50; ear.tick(); }
+  assert.equal(ready.length, 1, "beeped once");
+  assert.ok(ready[0].at - saidAt >= READY_MS && ready[0].at - saidAt < READY_MS + 100, "soon after the pause");
+  endNow = true; clock += 50; ear.tick(); endNow = false; // the recognizer ends the bare "Hey Lore": now primed
+  assert.equal(finals.length, 0);
+  clock += 1500; ear.feed(loud); // the order, a second and a half later
+  endNow = true; clock += 600; ear.tick();
+  assert.equal(finals.length, 1);
+  assert.equal(finals[0].text, "hey lore deal five damage to thorn");
+  assert.equal(finals[0].primed, true); assert.equal(finals[0].wake, true);
+  assert.equal(ready.length, 1, "no second beep");
+});
+
+test("two steps: 'Hey Lore' and then nothing hands over the bare wake after a while", async () => {
+  const { PRIMED_MS } = await import("./localear.mjs");
+  let clock = 1000, endNow = false;
+  const finals = [];
+  const ear = new LocalEar(scripted([{ text: "HEY LORE", end: true, endNow: () => endNow }]), { onFinal: (f) => finals.push(f), now: () => clock });
+  ear.feed(new Float32Array(960).fill(0.1));
+  endNow = true; clock += 600; ear.tick(); endNow = false;
+  clock += PRIMED_MS + 100; ear.tick();
+  assert.equal(finals.length, 1); assert.equal(finals[0].wakeOnly, true);
+});
+
+test("one breath: 'Hey Lore, play tavern' without a pause never beeps", () => {
+  let clock = 1000, endNow = false;
+  const ready = [], finals = [];
+  const ear = new LocalEar(scripted([{ text: "HEY LORE PLAY TAVERN", end: true, endNow: () => endNow }]), { onReady: (t) => ready.push(t), onFinal: (f) => finals.push(f), now: () => clock });
+  ear.feed(new Float32Array(960).fill(0.1));
+  endNow = true; clock += 600; ear.tick();
+  assert.deepEqual(ready, []);
+  assert.equal(finals[0].text, "hey lore play tavern");
+});

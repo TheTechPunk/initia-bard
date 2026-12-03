@@ -66,7 +66,8 @@ class BardApp : ApplicationContext {
     autoItem.Click += delegate { Setup.Autostart = !Setup.Autostart; autoItem.Checked = Setup.Autostart; };
     menu.Items.Add(autoItem);
     updateItem.Text = "Check for updates (now " + Initia.Version + ")";
-    updateItem.Click += async delegate { await CheckUpdate(true); };
+    // By hand: Initia Bard itself, then Lore's ears (a new ears release comes without a new Initia Bard sometimes).
+    updateItem.Click += async delegate { await CheckUpdate(true); if (initia != null) await Ears.Ensure(settings.url, Setup.Unprotect(settings.deviceKey)); };
     menu.Items.Add(updateItem);
     menu.Items.Add("Open log", null, delegate { try { Process.Start("notepad.exe", "\"" + Setup.LogFile + "\""); } catch { } });
     menu.Items.Add(new ToolStripSeparator());
@@ -85,9 +86,9 @@ class BardApp : ApplicationContext {
 
     timer.Interval = Math.Max(1, settings.pollSeconds) * 1000;
     timer.Tick += async delegate { await Tick(); };
-    // Updates: a minute after start, then every 6 hours.
+    // Updates: a minute after start, then every hour.
     updateTimer.Interval = 60 * 1000;
-    updateTimer.Tick += async delegate { updateTimer.Interval = 6 * 3600 * 1000; await CheckUpdate(false); if (initia != null) await Ears.Ensure(settings.url, Setup.Unprotect(settings.deviceKey)); };
+    updateTimer.Tick += async delegate { updateTimer.Interval = 3600 * 1000; await CheckUpdate(false); if (initia != null) await Ears.Ensure(settings.url, Setup.Unprotect(settings.deviceKey)); };
     if (justUpdated) { Log("Updated to " + Initia.Version + "."); tray.ShowBalloonTip(4000, "Initia Bard", "Updated to " + Initia.Version + ".", ToolTipIcon.Info); }
     if (forceSetup || !Ready()) OpenSetup(); else Begin();
   }

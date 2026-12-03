@@ -108,6 +108,9 @@ sends each burst of speech to Initia as a short clip. Only people who opted in (
   end of a sentence about half a second after the Director stops, so a "Hey Lore, ..." clip is sent right then with
   its words, and Initia acts without waiting for the cloud transcript. Nobody else's audio goes through it. If the
   model is missing, the log says "Local listening off" and everything works as before.
+- **Hey Lore in two steps (ears 1.5.0):** say "Hey Lore", pause, and a short rising beep (made on this PC) says Lore
+  is ready; then give the order. The clip stays open up to 8 seconds for it. When the order ends, "Processing." plays
+  from this PC too, once Initia has sent that line once this run. "Hey Lore, <order>" in one breath still works.
 - Its log: tray menu › **Open Lore's ears log**.
 - Source: [`ears/`](ears) (Node, `@discordjs/voice` with Discord's end-to-end voice encryption).
 
