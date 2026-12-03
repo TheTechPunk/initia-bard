@@ -143,7 +143,7 @@ function micSetup() {
   MIC.ear = new LocalEar(MIC.hotRec || EAR.rec, earHooks(holder, "on the local mic"));
   const encode = opusEncoder();
   MIC.micEar = new MicEar({ ear: MIC.ear, spotter: MIC.spotter, encode, heardOnDiscord, primedMs: () => MIC.ear.primedMs, onClip: micClip, onTalking: (on) => talking(on, "mic") });
-  MIC.link = new MicLink({ log, onData: (c) => { try { MIC.micEar.data(c); } catch (e) { log("Local mic error:", e.message); } }, onState: () => micState() });
+  MIC.link = new MicLink({ log, onData: (c) => { if (!MIC.active) micState(); if (!MIC.active) return; try { MIC.micEar.data(c); } catch (e) { log("Local mic error:", e.message); } }, onState: () => micState() });
   setInterval(() => { if (!MIC.active) return; try { MIC.ear.tick(); MIC.micEar.tick(); } catch (e) { log("Local mic error:", e.message); } }, 50).unref?.();
   pruneBackups(MIC.backups);
 }
