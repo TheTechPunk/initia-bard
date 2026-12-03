@@ -25,6 +25,7 @@ public static class Ears {
   static string Marker { get { return Path.Combine(Dir, "installed.txt"); } }
   static Process proc; static bool stopping; static string url, key; static DateTime lastStart = DateTime.MinValue; static int quickExits;
   public static string State = "not started";
+  public static bool Running { get { var p = proc; try { return p != null && !p.HasExited; } catch { return false; } } }
 
   // Install or update from the release, then (re)start. Safe to call again: does nothing when current and running.
   public static async Task Ensure(string initiaUrl, string deviceKey) {

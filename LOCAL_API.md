@@ -30,6 +30,7 @@ When on, Initia Bard writes `%LOCALAPPDATA%\InitiaBard\local-api.json`:
 | `{"t":"cmd","id":"k1","cmd":"pb.next"}` | Run a command (table below). `id` is any short string; the `ack` echoes it. |
 | `{"t":"ears","face":"listening","rec":true}` | Lore's ears only: what Lore is doing right now (see `lore.face`). Either field may be left out. |
 | `{"t":"ears","talking":true}` | Lore's ears only: the Director started (`true`) or stopped (`false`, after 300 ms of quiet) talking, on whichever track Lore hears them (local mic or Discord). For the face, which holds its remarks while they talk. |
+| `{"t":"ears","heard":"switch to"}` | Lore's ears only (optional, for the face): the words heard so far in an open command window. |
 | `{"t":"ping"}` | Bard answers `{"t":"pong"}`. |
 
 ### Bard to client
@@ -48,7 +49,7 @@ When on, Initia Bard writes `%LOCALAPPDATA%\InitiaBard\local-api.json`:
 ```json
 {
   "t": "state",
-  "lore":   { "face": "ready", "rec": false },
+  "lore":   { "face": "ready", "rec": false, "talking": false },
   "pb":     { "scene": "Tavern", "state": "explore", "status": "ok" },
   "combat": { "active": false, "round": null, "malice": null },
   "marks":  { "count": 0 },
@@ -61,6 +62,7 @@ When on, Initia Bard writes `%LOCALAPPDATA%\InitiaBard\local-api.json`:
   voice channel) come from the ears. `error` = Initia Bard can't reach Initia, Pocket Bard's last switch failed, or a
   Lore error is waiting in Initia. `combat` = Codex is in a fight. `muted` = recording is paused (off the record).
 - `lore.rec`: Lore is in the voice channel and recording.
+- `lore.talking`: the ears say the Director is talking right now (false after 30 s without news).
 - `pb.scene`: Pocket Bard's scene, or `null`. `pb.state`: `explore | combat | victory | off`.
   `pb.status`: `ok | switching | closed | stuck` (closed = Pocket Bard isn't open; stuck = the last switch failed).
 - `combat`: from Codex's live report (`round`, `malice` are numbers or `null`).

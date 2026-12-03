@@ -49,6 +49,45 @@ jobs:
           rm -f ogg.test.mjs music.test.mjs speech.test.mjs localear.test.mjs deck.test.mjs mic.test.mjs
           cd ..
           powershell -NoProfile -Command "Compress-Archive -Path ears\* -DestinationPath LoreEars.zip -Force"
+      # Lore's face (Face.cs): Initia Bard's startup code must not need WebView2 (it loads only when the face is on).
+      - name: Check Initia Bard starts without WebView2
+        shell: powershell
+        run: |
+          $a = [Reflection.Assembly]::LoadFrom((Resolve-Path InitiaBard.exe))
+          $t = $a.GetType('BardApp', $true)
+          $f = [Reflection.BindingFlags]'Instance,Static,Public,NonPublic,DeclaredOnly'
+          foreach ($m in $t.GetConstructors($f)) { [Runtime.CompilerServices.RuntimeHelpers]::PrepareMethod($m.MethodHandle) }
+          foreach ($n in 'Begin','Tick','DeckState','AddFaceMenu','StartFace','StopFace','FaceTick','PushFace') { $m = $t.GetMethod($n, $f); if ($m) { [Runtime.CompilerServices.RuntimeHelpers]::PrepareMethod($m.MethodHandle) } else { throw "missing $n" } }
+          "BardApp prepared without WebView2"
+      # Lore's face host on a stand-in page: WebView2 from the embedded files, transparent, clipped, key on /bard/*.
+      - name: Check Lore's face host
+        continue-on-error: true
+        shell: powershell
+        run: |
+          $srv = Start-Process node -ArgumentList 'facedemo/serve.mjs' -PassThru
+          Start-Sleep 2
+          $p = Start-Process .\InitiaBard.exe -ArgumentList '--face-demo','http://127.0.0.1:8799',"$PWD\face-demo.png" -PassThru
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); "face demo timed out" }
+          Stop-Process $srv -ErrorAction SilentlyContinue
+          # As annotations (4 KB each, 10 per kind), so the results can be read without downloading the artifact.
+          $log = (Get-Content face-demo.png.txt -ErrorAction SilentlyContinue) + (Get-Content facedemo\requests.log -ErrorAction SilentlyContinue)
+          "::notice title=face host::" + ($log -join ' | ').Substring(0, [Math]::Min(3900, ($log -join ' | ').Length))
+          foreach ($f in 'face-demo.png','face-demo-shared.png') {
+            if (-not (Test-Path $f)) { continue }
+            $b = [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\$f")); $n = 0
+            for ($i = 0; $i -lt $b.Length -and $n -lt 4; $i += 3900) { "::warning title=$f part $n::" + $b.Substring($i, [Math]::Min(3900, $b.Length - $i)); $n++ }
+          }
+          if (-not (Test-Path face-demo.png)) { throw "no screenshot" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: face-demo
+          path: |
+            face-demo.png
+            face-demo-shared.png
+            face-demo.png.txt
+            facedemo/requests.log
+          if-no-files-found: ignore
       # Lore's Stream Deck keys (streamdeck/, LOCAL_API.md): the plugin the Director double-clicks to install.
       - name: Build the Stream Deck plugin
         shell: bash
