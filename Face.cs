@@ -200,6 +200,8 @@ partial class BardApp {
     var r = faceWin.ScreenRect();
     faceWin.Place(new Rectangle(a.X - r.Width, a.Y - r.Height, r.Width, r.Height), false);
     PlaceGlyph(a, null);
+    if (chatWin != null && chatWin.Visible) chatWin.Place(ChatRect(a), false);
+    if (quickWin != null && quickWin.Visible) HideQuick(false);
     if ((Native.GetAsyncKeyState(0x01) & 0x8000) == 0) {
       dragTimer.Stop(); dragging = false;
       facePrefs.right = a.X; facePrefs.bottom = a.Y; facePrefs.Save();
@@ -229,16 +231,24 @@ partial class BardApp {
   }
 
   // ---- the quick bar, the chat ----
+  // How many screen px one CSS px of the Lore pages takes (the page says; else the window's DPI).
+  float UiScale { get { return faceScale > 0 ? faceScale : (faceWin != null ? faceWin.DpiScale : 1f); } }
+  // The top edge of Lore's face on screen: the chat and quick bar sit just above it, right edges lined up with it.
+  int FaceTop(Point a) {
+    var b = glyph != null && glyphReady ? glyph.Box : Rectangle.Empty;
+    return b.IsEmpty ? a.Y - (int)(56 * UiScale) : b.Top;
+  }
   void ToggleQuick(string mode) {
     if (quickWin == null) return;
     if (quickWin.Visible) { HideQuick(true); return; }
     RememberForeign();
-    float s = faceWin != null ? faceWin.DpiScale : 1f;
+    float s = UiScale;
     int w = (int)(560 * s), h = (int)(56 * s);
     var a = FaceAnchor(); var wa = Native.WorkArea(new Point(a.X - 30, a.Y - 30));
-    int x = Math.Max(wa.Left + 8, a.X - w), y = a.Y - (int)(64 * s) - h;
+    int x = Math.Max(wa.Left + 8, a.X - w), y = FaceTop(a) - (int)(8 * s) - h;
     if (y < wa.Top + 8) y = wa.Top + 8;
     quickWin.Place(new Rectangle(x, y, w, h), true);
+    quickWin.RoundCorners(w, h, (int)Math.Round(14 * s)); // .qbar's border-radius in desktop.css
     using (new DpiScope()) { quickWin.Show(); quickWin.Activate(); }
     Native.SetForegroundWindow(quickWin.Handle);
     quickWin.FocusPage();
@@ -249,16 +259,26 @@ partial class BardApp {
   void ShowChat(string view = null) {
     if (chatWin == null) return;
     RememberForeign();
-    float s = faceWin != null ? faceWin.DpiScale : 1f;
-    var p = facePrefs; var a = FaceAnchor(); var wa = Native.WorkArea(new Point(a.X - 30, a.Y - 30));
-    Rectangle r;
-    if (p.chatW > 200 && p.chatH > 200 && wa.IntersectsWith(new Rectangle(p.chatX, p.chatY, p.chatW, p.chatH))) r = new Rectangle(p.chatX, p.chatY, p.chatW, p.chatH);
-    else { int w = (int)(420 * s), h = Math.Min((int)(640 * s), wa.Height - (int)(80 * s)); r = new Rectangle(Math.Max(wa.Left, a.X - w), Math.Max(wa.Top, a.Y - (int)(64 * s) - h), w, h); }
-    if (!chatWin.Visible) chatWin.Place(r, false);
+    if (!chatWin.Visible) chatWin.Place(ChatRect(), false);
     using (new DpiScope()) { chatWin.Show(); chatWin.Activate(); }
     chatWin.FocusPage();
     var m = Initia.D("t", "show"); if (view != null) m["view"] = view;
     chatWin.Post(m);
+  }
+  // The chat hangs off Lore's face (Director, 2026-12-03): bottom-right just above the face, right edges lined up. Only
+  // its size is remembered; it follows the face when you drag the face.
+  Rectangle ChatRect() { return ChatRect(FaceAnchor()); }
+  Rectangle ChatRect(Point a) {
+    float s = UiScale;
+    var p = facePrefs; var wa = Native.WorkArea(new Point(a.X - 30, a.Y - 30));
+    int bottom = FaceTop(a) - (int)(8 * s);
+    int w = p.chatW > 200 ? p.chatW : (int)(420 * s);
+    int h = p.chatH > 200 ? p.chatH : (int)(640 * s);
+    w = Math.Min(w, wa.Width - 16); h = Math.Min(h, bottom - wa.Top - 8);
+    if (h < (int)(240 * s)) h = Math.Min((int)(240 * s), wa.Height - 16); // face near the top of the screen: overlap rather than vanish
+    int x = Math.Max(wa.Left + 8, Math.Min(a.X - w, wa.Right - w - 8));
+    int y = Math.Max(wa.Top + 8, bottom - h);
+    return new Rectangle(x, y, w, h);
   }
   void HideChat() {
     if (chatWin == null || !chatWin.Visible) return;

@@ -252,6 +252,13 @@ public class FaceWindow : Form {
       Native.SetWindowPos(Handle, Kind == FaceKind.Chat && !TopMost ? IntPtr.Zero : Native.TOPMOST, r.X, r.Y, r.Width, r.Height,
         Native.SWP_NOACTIVATE | (show ? Native.SWP_SHOWWINDOW : 0) | (Kind == FaceKind.Chat && !TopMost ? Native.SWP_NOZORDER : 0));
   }
+  // Clip the window to a rounded rectangle (the quick bar's CSS border-radius), so its corners show the desktop rather
+  // than dark squares. radius in physical px.
+  public void RoundCorners(int width, int height, int radius) {
+    int d = Math.Max(0, 2 * radius);
+    IntPtr rgn = d > 0 ? Native.CreateRoundRectRgn(0, 0, width + 1, height + 1, d, d) : Native.CreateRectRgn(0, 0, width, height);
+    using (new DpiScope()) Native.SetWindowRgn(Handle, rgn, true); // the system owns the region now
+  }
   public Rectangle ScreenRect() { Native.RECT r; using (new DpiScope()) Native.GetWindowRect(Handle, out r); return Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom); }
   public void KeepOnTop() { if (Visible && Kind != FaceKind.Chat) using (new DpiScope()) Native.SetWindowPos(Handle, Native.TOPMOST, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE); }
 
