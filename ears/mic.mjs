@@ -119,15 +119,36 @@ export function hotwordsText(names) {
   return out.join("\n") + (out.length ? "\n" : "");
 }
 
+/* ---------------- a mic that arrives already noise-gated ---------------- */
+// Some inputs (a mixer app's virtual "Chat Mix"/"Stream Mix", a noise gate filter) hand Windows pure digital silence
+// between words and open late, so the soft start of a word never reaches us: "switch" became "push", "Hey" lost its
+// "h" ("Paylure"), 2026-12-03. Nothing here can put those sounds back; we spot it and say so, so the Director can pick
+// the raw mic in the tray. A real mic never gives (near) exact zeros: its hiss is always there.
+const SILENT = 1.5 / 32768; // within a bit of zero: no hiss at all
+export class GatedInput {
+  constructor({ minZeroFrames = 5, onsetDb = -45, needed = 3 } = {}) { Object.assign(this, { minZeroFrames, onsetDb, needed }); this.zeros = 0; this.hard = 0; }
+  // One frame (Float32) in; true once the input looks gated.
+  push(frame) {
+    let sum = 0, zero = true;
+    for (let i = 0; i < frame.length; i++) { const v = frame[i]; if (v > SILENT || v < -SILENT) zero = false; sum += v * v; }
+    if (zero) { this.zeros++; return this.gated; }
+    // Speech straight out of digital silence, with no quiet hiss in between: a gate upstream just opened.
+    if (this.zeros >= this.minZeroFrames && db(Math.sqrt(sum / frame.length)) > this.onsetDb) this.hard++;
+    this.zeros = 0;
+    return this.gated;
+  }
+  get gated() { return this.hard >= this.needed; }
+}
+
 /* ---------------- one burst of the Director's speech -> one clip ---------------- */
 // MicEar takes the raw pipe bytes, gates them, feeds the spotter and the LocalEar, and builds clips. onClip({ t, d,
 // packets, local, discord }) when a clip ends; `local` is set when the LocalEar cut it (an order or a note), and
 // `discord` says whether Discord heard the Director during it. The caller decides what goes up.
 export const SILENCE_MS = 1000, MAX_CLIP_MS = 30_000, MIN_PACKETS = 10;
 export class MicEar {
-  constructor({ ear, spotter = null, encode, onClip, onTalking = () => {}, heardOnDiscord = () => false, now = () => Date.now(), primedMs = () => 8000 }) {
-    Object.assign(this, { ear, spotter, encode, onClip, onTalking, heardOnDiscord, now, primedMs });
-    this.gate = new Gate(); this.rest = Buffer.alloc(0); this.clip = null; this.lastVoice = 0; this.lastData = 0; this.talking = false;
+  constructor({ ear, spotter = null, encode, onClip, onTalking = () => {}, onGated = () => {}, heardOnDiscord = () => false, now = () => Date.now(), primedMs = () => 8000 }) {
+    Object.assign(this, { ear, spotter, encode, onClip, onTalking, onGated, heardOnDiscord, now, primedMs });
+    this.gate = new Gate(); this.gatedIn = new GatedInput(); this.rest = Buffer.alloc(0); this.clip = null; this.lastVoice = 0; this.lastData = 0; this.talking = false;
   }
   // Raw s16le mono from the pipe, any length.
   data(chunk) {
@@ -137,6 +158,8 @@ export class MicEar {
     this.rest = Buffer.from(buf.subarray(i));
   }
   frame(f) {
+    const wasGated = this.gatedIn.gated;
+    if (this.gatedIn.push(f) && !wasGated) this.onGated();
     const wasOpen = this.gate.open;
     const out = this.gate.push(f);
     if (wasOpen && !this.gate.open) { this.spotter?.flush(); this.setTalking(false); }

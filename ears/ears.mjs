@@ -25,7 +25,7 @@ import { DeckLink } from "./deck.mjs";
 import { MicEar, MicLink, makeSpotter, opusEncoder, readMicConfig, hotwordsText, backupClip, pruneBackups } from "./mic.mjs";
 import { fileURLToPath } from "node:url";
 
-export const VERSION = "1.7.0";
+export const VERSION = "1.7.1";
 const BASE = (process.env.INITIA_URL || "https://app.initia-ds.com").replace(/\/+$/, "");
 const KEY = process.env.INITIA_KEY || "";
 const DIR = process.env.EARS_DIR || join(process.env.LOCALAPPDATA || process.cwd(), "InitiaBard", "ears-data");
@@ -142,7 +142,8 @@ function micSetup() {
   const holder = { get clip() { return MIC.micEar?.clip || null; } };
   MIC.ear = new LocalEar(MIC.hotRec || EAR.rec, earHooks(holder, "on the local mic"));
   const encode = opusEncoder();
-  MIC.micEar = new MicEar({ ear: MIC.ear, spotter: MIC.spotter, encode, heardOnDiscord, primedMs: () => MIC.ear.primedMs, onClip: micClip, onTalking: (on) => talking(on, "mic") });
+  MIC.gated = false;
+  MIC.micEar = new MicEar({ ear: MIC.ear, spotter: MIC.spotter, encode, heardOnDiscord, primedMs: () => MIC.ear.primedMs, onClip: micClip, onTalking: (on) => talking(on, "mic"), onGated: () => { MIC.gated = true; log("Local mic: the mic arrives noise-gated (pure silence between words), so the starts of words get clipped. Pick your real mic in Initia Bard > Lore's mic > Mic device, or turn off the noise gate on this input."); report(); } });
   MIC.link = new MicLink({ log, onData: (c) => { if (!MIC.active) micState(); if (!MIC.active) return; try { MIC.micEar.data(c); } catch (e) { log("Local mic error:", e.message); } }, onState: () => micState() });
   setInterval(() => { if (!MIC.active) return; try { MIC.ear.tick(); MIC.micEar.tick(); } catch (e) { log("Local mic error:", e.message); } }, 50).unref?.();
   pruneBackups(MIC.backups);
@@ -212,7 +213,7 @@ function connect() {
 }
 const toInitia = (obj) => { try { if (S.ws?.readyState === WebSocket.OPEN) { S.ws.send(JSON.stringify(obj)); return true; } } catch {} return false; };
 function report() {
-  toInitia({ t: "state", state: S.state, clips: S.clips, failed: S.failed, spooled: spooled().length, version: VERSION, music: music.status(), localEar: !!EAR, mic: { on: !!MIC.cfg.on, active: MIC.active, kws: !!MIC.spotter, hints: !!MIC.hotRec, kept: MIC.kept, dropped: MIC.dropped } });
+  toInitia({ t: "state", state: S.state, clips: S.clips, failed: S.failed, spooled: spooled().length, version: VERSION, music: music.status(), localEar: !!EAR, mic: { on: !!MIC.cfg.on, active: MIC.active, kws: !!MIC.spotter, hints: !!MIC.hotRec, kept: MIC.kept, dropped: MIC.dropped, gated: !!MIC.gated } });
   deck.state({ rec: S.state === "ready" && !S.paused && !!S.want, paused: S.paused });
 }
 
