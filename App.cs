@@ -184,7 +184,7 @@ partial class BardApp : ApplicationContext {
     try {
       var lines = File.Exists(Setup.LogFile) ? File.ReadAllLines(Setup.LogFile) : new string[0];
       var text = Brand.Name + " " + Initia.Version + " on " + Environment.MachineName + " (" + Environment.OSVersion + ")\r\n" +
-        "Ears: " + Ears.State + " · Face: " + (FaceOn ? "on" : "off") + " · Stream Deck keys: " + (DeckOn ? "on" : "off") + " · Installed: " + Installer.RunningInstalled + "\r\n\r\n" +
+        "Ears: " + Ears.State + " · Face: " + (FaceOn ? "on" : "off") + " · Stream Deck keys: " + (DeckOn ? "on" : "off") + " · Push link: " + (PushOn ? "up since " + push.Since.ToString("HH:mm") : "down (2 s poll)") + (push != null && push.Drops > 0 ? ", " + push.Drops + " drops" : "") + " · Installed: " + Installer.RunningInstalled + "\r\n\r\n" +
         string.Join("\r\n", lines.Skip(Math.Max(0, lines.Length - 300)));
       Clipboard.SetText(text);
       tray.ShowBalloonTip(2500, Brand.Name, "Diagnostics copied (last 300 log lines).", ToolTipIcon.Info);
@@ -193,7 +193,7 @@ partial class BardApp : ApplicationContext {
 
   void Restart() { Quit(); try { Process.Start(new ProcessStartInfo(Brand.ExePath, "--handover") { UseShellExecute = false }); } catch (Exception e) { Log("Restart failed: " + e.Message); } }
 
-  void Quit() { tray.Visible = false; timer.Stop(); if (FaceOn) StopFace(); StopDeck(); Ears.Stop(); ExitThread(); }
+  void Quit() { tray.Visible = false; timer.Stop(); StopPush(); if (FaceOn) StopFace(); StopDeck(); Ears.Stop(); ExitThread(); }
 
   // Install.cs from the tray: "Install on this PC..." for a loose copy, "Uninstall..." for the installed one.
   void AddInstallMenu(ToolStrip menu) {
@@ -250,6 +250,7 @@ partial class BardApp : ApplicationContext {
     catch (Exception e) { Splash.Step("pb", false); Splash.Done(); Problem("Bridge: " + e.Message); Reports.Add("bridge-start-failed", e); return; }
     timer.Start();
     updateTimer.Start();
+    StartPush(); // Push.cs: cues the moment they're queued; the 2 s poll above stays as the fallback
     // Lore at the table: the voice recorder runs whenever Initia Bard does (Ears.cs). It idles until a game starts.
     var _ears = Ears.Ensure(settings.url, Setup.Unprotect(settings.deviceKey));
     _ears.ContinueWith(t => Splash.Step("ears", Ears.Running));
@@ -303,7 +304,7 @@ partial class BardApp : ApplicationContext {
       if (e.Status == 401) { Problem("Not paired any more: open Setup and pair again."); timer.Stop(); }
       else Backoff(e.Message);
     } catch (Exception e) { Backoff(e.Message); }
-    finally { busy = false; PushDeck(); }
+    finally { busy = false; PushDeck(); AfterTick(); }
   }
 
   async Task RunCue(Dictionary<string, object> cue) {
@@ -316,8 +317,9 @@ partial class BardApp : ApplicationContext {
     var tl = cue.ContainsKey("tags") ? cue["tags"] as System.Collections.IEnumerable : null;
     PocketBard.CueTags = tl != null && !(tl is string) ? tl.OfType<string>().ToList() : null;
     var done = Initia.D("id", cue["id"]);
+    string via = CueVia(); object waited = cue.ContainsKey("waited") ? cue["waited"] : null;
+    var sw = Stopwatch.StartNew();
     try {
-      var sw = Stopwatch.StartNew();
       cueRunning = true; PushDeck();
       now = PocketBard.Switch(scene, state, variation, amb); lastRead = DateTime.Now;
       pbStuckAt = DateTime.MinValue;
@@ -332,6 +334,9 @@ partial class BardApp : ApplicationContext {
       tray.ShowBalloonTip(4000, Brand.Name, "Couldn't play " + (scene ?? state) + ": " + e.Message, ToolTipIcon.Warning);
     }
     cueRunning = false; pbPendingUntil = DateTime.MinValue; PushDeck();
+    // Latency for Initia (music_cues.timing): queued -> taken (Initia's clock), Pocket Bard's switch, push or poll.
+    done["timing"] = Initia.D("waited", waited, "switch", sw.ElapsedMilliseconds, "via", via);
+    if (waited != null) Log("  reached via " + via + " after " + waited + " ms in Initia.");
     await initia.Done(done);
   }
 
