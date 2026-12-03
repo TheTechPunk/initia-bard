@@ -111,6 +111,7 @@ partial class BardApp : ApplicationContext {
     menu.Items.Add(muteItem);
     menu.Items.Add(new ToolStripSeparator());
     menu.Items.Add("Open Lore dashboard", null, delegate { OpenInitia("/#/lore"); });
+    if (Brand.IsLore) menu.Items.Add("Ready for Friday?", null, delegate { ShowFridayCheck(); }); // Welcome.cs
     var settingsItem = new ToolStripMenuItem("Settings");
     var sm = settingsItem.DropDown;
     sm.Items.Add("Check Pocket Bard now", null, delegate { CheckNow(); });
@@ -166,7 +167,7 @@ partial class BardApp : ApplicationContext {
     if (justUpdated) { Log("Updated to " + Initia.Version + "."); tray.ShowBalloonTip(4000, Brand.Name, "Updated to " + Initia.Version + "." + (Installer.Installed ? "" : " New: install Lore properly (Start menu, uninstaller): right-click › Install on this PC..."), ToolTipIcon.Info); }
     else if (installed) tray.ShowBalloonTip(6000, Installer.Title, "Installed. Find Lore in the Start menu; uninstall it from Settings › Apps.", ToolTipIcon.Info);
     else if (!Installer.RunningInstalled && !Installer.Installed) tray.ShowBalloonTip(6000, Brand.Name, "Install Lore properly (Start menu, uninstaller): right-click here › Install on this PC...", ToolTipIcon.Info);
-    if (forceSetup || !Ready()) { Splash.Done("Setup first, sir."); OpenSetup(); } else Begin();
+    if (forceSetup || !Ready()) { Splash.Done("Setup first, sir."); OpenSetup(); } else { Begin(); if (Brand.IsLore) MaybeWelcomeBack(); } // Welcome.cs
   }
 
   // Tray quick commands: the Stream Deck's commands (Deck.cs), answered with a balloon only when they fail or say so.
@@ -257,6 +258,8 @@ partial class BardApp : ApplicationContext {
   }
 
   void OpenSetup() {
+    // Lore Desktop: the Welcome page (Welcome.cs) instead of this form, unless it can't show.
+    if (Brand.IsLore && OpenWelcomeInstead()) return;
     if (setupForm != null && !setupForm.IsDisposed) { setupForm.Activate(); return; }
     timer.Stop();
     setupForm = new SetupForm(settings, delegate { bridgeStarted = bridgeStarted || PbBridge.Ready; });

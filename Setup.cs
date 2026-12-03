@@ -28,10 +28,13 @@ public class BardSettings {
 }
 
 public static class Setup {
-  public static readonly string Home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "InitiaBard");
-  static readonly string SettingsFile = Path.Combine(Home, "settings.json");
-  public static readonly string LogFile = Path.Combine(Home, Brand.LogName);
-  public static readonly string JabDir = Path.Combine(Home, "jab");
+  static string home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "InitiaBard");
+  public static string Home { get { return home; } }
+  // Test seam (tests/LoreDesktop.Tests): point the settings folder somewhere else. The app never calls it.
+  internal static void UseHome(string dir) { home = dir; }
+  static string SettingsFile { get { return Path.Combine(Home, "settings.json"); } }
+  public static string LogFile { get { return Path.Combine(Home, Brand.LogName); } }
+  public static string JabDir { get { return Path.Combine(Home, "jab"); } }
   const string AccKey = @"Software\Microsoft\Windows NT\CurrentVersion\Accessibility";
   const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
   const string BridgeName = "oracle_javaaccessbridge";

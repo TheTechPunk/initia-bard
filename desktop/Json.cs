@@ -1,6 +1,6 @@
 // Lore Desktop (.NET 8) only: .NET 8 has no System.Web.Extensions, so this is a small stand-in for the parts of
 // JavaScriptSerializer the shared code uses, behaving the same way: objects -> Dictionary<string, object>, arrays ->
-// ArrayList, whole numbers -> int (or long), other numbers -> decimal; Deserialize<T> fills public fields and
+// ArrayList, whole numbers -> int (or long), other numbers -> decimal (double with an exponent); Deserialize<T> fills public fields and
 // properties by name (any case); Serialize writes dictionaries, lists, plain objects' public fields and properties.
 // The InitiaBard.exe build (.NET Framework, build.cmd) keeps the real one and never compiles this file.
 using System.Collections;
@@ -92,8 +92,10 @@ namespace System.Web.Script.Serialization {
         string t = s.Substring(st, i - st);
         int n; if (int.TryParse(t, NumberStyles.Integer, CultureInfo.InvariantCulture, out n)) return n;
         long l; if (long.TryParse(t, NumberStyles.Integer, CultureInfo.InvariantCulture, out l)) return l;
-        decimal m; if (decimal.TryParse(t, NumberStyles.Float, CultureInfo.InvariantCulture, out m)) return m;
-        double d; if (double.TryParse(t, NumberStyles.Float, CultureInfo.InvariantCulture, out d)) return d;
+        double d;
+        // Like the real one: an exponent (1e3, 2.5E-3) makes a double; other fractions are decimal.
+        if (t.IndexOf('e') < 0 && t.IndexOf('E') < 0) { decimal m; if (decimal.TryParse(t, NumberStyles.Float, CultureInfo.InvariantCulture, out m)) return m; }
+        if (double.TryParse(t, NumberStyles.Float, CultureInfo.InvariantCulture, out d)) return d;
         throw Err("bad number " + t);
       }
     }

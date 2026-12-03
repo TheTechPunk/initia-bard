@@ -1,0 +1,34 @@
+<!-- Unit tests for Lore Desktop (the net8 build). Like desktop/LoreDesktop.csproj, this compiles the app's own .cs files
+     (one folder up from desktop/, two from here) with LORE_DESKTOP defined, so the tests run the real code.
+     Run on Windows: dotnet test tests/LoreDesktop.Tests (release.yml's lore-desktop job does). -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <RootNamespace></RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <DefineConstants>$(DefineConstants);LORE_DESKTOP</DefineConstants>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <!-- App.cs has the app's Main; the test host never calls it. -->
+    <GenerateProgramFile>false</GenerateProgramFile>
+    <NoWarn>$(NoWarn);SYSLIB0014;SYSLIB0006;CA1416;CS0162;CS0168;CS0219;CS0414;CS0649;CS0169;CS1998;CS4014;WFAC010;xUnit1031;xUnit1030</NoWarn>
+    <WebView2Version>1.0.2903.40</WebView2Version>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\*.cs" Exclude="..\..\BuildInfo.cs" Link="App\%(Filename)%(Extension)" />
+    <Compile Include="..\..\desktop\Json.cs" Link="App\Json.cs" />
+    <Compile Include="*.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="$(WebView2Version)" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+</Project>

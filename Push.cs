@@ -22,6 +22,7 @@ public class PushLink {
   volatile bool connected;
   long lastHeardTicks;
   public bool Connected { get { return connected; } }
+  public string Url { get { return url; } }
   public DateTime Since { get; private set; }
   public int Drops { get; private set; }
   static readonly int[] Waits = { 1, 2, 5, 10, 30 };
