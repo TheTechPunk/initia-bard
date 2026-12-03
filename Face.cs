@@ -248,6 +248,7 @@ partial class BardApp {
       case "refocus": RestoreFocus(); break;
       case "cmd": { var id = Initia.S(m, "id"); var _ = FaceCmd(Initia.S(m, "cmd"), from, id); break; }
       case "fix": RunFix(Initia.S(m, "fix")); break;
+      case "config.get": case "config.set": OnConfig(from, m); break; // Config.cs
       case "submit":
         HideQuick(true);
         if (faceWin != null) faceWin.Post(Initia.D("t", "submit", "mode", Initia.S(m, "mode") == "note" ? "note" : "ask", "text", Initia.S(m, "text")));
@@ -282,6 +283,7 @@ partial class BardApp {
     var menu = new ContextMenuStrip { ShowImageMargin = false, ShowCheckMargin = false };
     menu.Items.Add("Open chat", null, delegate { ShowChat(); });
     menu.Items.Add("Lore's activity", null, delegate { ShowChat("activity"); });
+    menu.Items.Add("Config...", null, delegate { ShowConfig(); });
     menu.Items.Add(new ToolStripMenuItem("Ask or note...", null, delegate { ToggleQuick("ask"); }) { ShortcutKeyDisplayString = hkQuick ? "Ctrl+Space" : null });
     menu.Items.Add(new ToolStripMenuItem("Undo Lore's last action", null, delegate { var _ = UndoFromFace(); }) { ShortcutKeyDisplayString = hkUndo ? "Ctrl+Alt+Z" : null });
     menu.Items.Add(new ToolStripSeparator());
@@ -314,6 +316,7 @@ partial class BardApp {
         case "hotkeys.retry": RegisterFaceKeys(); break;
         case "open:lore-desktop": Process.Start(settings.url.TrimEnd('/') + "/#/lore/memory"); break;
         case "open:lore": Process.Start(settings.url.TrimEnd('/') + "/#/lore"); break;
+        case "open:spotify": Process.Start(settings.url.TrimEnd('/') + "/api/spotify/login"); break;
         case "open:lore-activity": Process.Start(settings.url.TrimEnd('/') + "/#/lore/activity"); break;
       }
     } catch (Exception e) { Log("Fix " + fix + " failed: " + e.Message); }
