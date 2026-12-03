@@ -22,6 +22,17 @@ const FILL_GAP_MS = 60;               // Discord sends nothing while you're quie
 // attaches text; Initia checks the wake words again with its own rules.
 const WAKE = /\b(?:hey|hi|hay|okay|ok)\s+(?:lore|lor|laura|lora|loar|lord|law|lower|lure|lorry|laurie|lori|lorra|lorre|lauren|floor|lor[ae]?s?)\b|\ballure\b|\bhey\s?lor/;
 export const hasWake = (text) => WAKE.test(String(text || "").toLowerCase());
+// "Hey Lore" and nothing after it (yet).
+export function wakeOnly(text) {
+  const t = String(text || "").toLowerCase(), m = WAKE.exec(t);
+  return !!m && !t.slice(m.index + m[0].length).replace(/^[a-z]*/, "").replace(/[^a-z0-9]/g, ""); // "heylore": the rest of the word too
+}
+
+// Two steps (the Director, 2026-12-03): "Hey Lore", a short pause, a beep says he's ready, then the order. After READY_MS
+// of quiet behind a bare "Hey Lore" the ready beep plays; the order may then start up to PRIMED_MS later, and reaches
+// onFinal as one sentence ("hey lore <order>"). "Hey Lore, <order>" in one breath works as before.
+export const READY_MS = 300;
+export const PRIMED_MS = 8000;
 
 // The model directory shipped next to this file (or LORE_EAR_MODEL): encoder/decoder/joiner .onnx + tokens.txt.
 export function findModel(dir) {
@@ -47,10 +58,12 @@ export function makeRecognizer(model, { sherpa = null, threads = 2 } = {}) {
 
 // One speaker's live recognizer. feed() takes 48 kHz PCM (mono Float32), tick() fills the silences Discord leaves out
 // and checks for the end of a sentence. onWake(text) fires once per sentence as soon as "Hey Lore" is heard;
-// onFinal({ text, wake, startedAt, endedAt }) when the sentence ends.
+// onReady(text) when a bare "Hey Lore" is followed by a pause (the ready beep); onFinal({ text, wake, startedAt,
+// endedAt, primed?, wakeOnly? }) when the sentence ends (wakeOnly: "Hey Lore" and then nothing for PRIMED_MS).
 export class LocalEar {
-  constructor(recognizer, { onWake = () => {}, onFinal = () => {}, now = () => Date.now() } = {}) {
-    this.rec = recognizer; this.onWake = onWake; this.onFinal = onFinal; this.now = now;
+  constructor(recognizer, { onWake = () => {}, onReady = () => {}, onFinal = () => {}, now = () => Date.now() } = {}) {
+    this.rec = recognizer; this.onWake = onWake; this.onReady = onReady; this.onFinal = onFinal; this.now = now;
+    this.readied = false; this.primed = null;
     this.stream = recognizer.createStream(); this.lastAudio = 0; this.lastFed = 0; this.startedAt = 0; this.woke = false; this.text = "";
   }
   feed(samples) {
@@ -69,9 +82,16 @@ export class LocalEar {
     this.lastFed = t;
   }
   tick() {
+    const now = this.now();
+    // Primed, and the order never came: hand over the bare "Hey Lore" (the cloud path waits for the next line).
+    if (this.primed && !this.lastAudio && now - this.primed.at > PRIMED_MS) {
+      const p = this.primed; this.primed = null;
+      this.onFinal({ text: "hey lore", wake: true, wakeOnly: true, startedAt: p.startedAt, endedAt: p.endedAt });
+    }
     if (!this.lastAudio) return;
-    this.fillTo(this.now());
+    this.fillTo(now);
     this.step();
+    if (!this.readied && this.lastAudio && now - this.lastAudio >= READY_MS && wakeOnly(this.text)) { this.readied = true; this.onReady(this.text); }
   }
   step() {
     while (this.rec.isReady(this.stream)) this.rec.decode(this.stream);
@@ -79,10 +99,15 @@ export class LocalEar {
     if (text !== this.text) { this.text = text; if (!this.woke && hasWake(text)) { this.woke = true; this.onWake(text); } }
     if (this.rec.isEndpoint(this.stream)) {
       const out = { text: text.toLowerCase(), wake: this.woke || hasWake(text), startedAt: this.startedAt, endedAt: this.lastAudio };
+      const readied = this.readied;
       this.rec.reset(this.stream);
-      this.text = ""; this.woke = false; this.startedAt = 0;
+      this.text = ""; this.woke = false; this.startedAt = 0; this.readied = false;
       this.lastAudio = 0; // stop ticking until the next word (feed() fills the gap then)
-      if (out.text) this.onFinal(out);
+      if (!out.text) return;
+      // A bare "Hey Lore": beep (if the pause didn't already), and the next sentence is the order.
+      if (wakeOnly(out.text)) { if (!readied) this.onReady(out.text); this.primed = { at: this.now(), startedAt: out.startedAt, endedAt: out.endedAt }; return; }
+      if (this.primed) { out.text = `hey lore ${out.text}`; out.wake = true; out.primed = true; out.startedAt = this.primed.startedAt; this.primed = null; }
+      this.onFinal(out);
     }
   }
 }
