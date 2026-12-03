@@ -105,6 +105,26 @@ public static class PocketBard {
     throw new Exception("Pocket Bard did not respond to " + what);
   }
 
+  // The scene page's Back button (the down arrow, top left: the first unnamed push button). A click can land while
+  // Pocket Bard is still settling from the last change (a variation menu closing, an ambience level, Play) and only
+  // flash the page, so it re-finds the button and tries again, three times in all (Director's report, 3 Dec 2026).
+  static void Back(long hwnd) {
+    string diag = null;
+    for (int attempt = 1; attempt <= 3; attempt++) {
+      Walk(hwnd);
+      if (!SceneView()) return;
+      var buttons = PbBridge.Nodes.Where(n => n.Role == "push button" && string.IsNullOrEmpty(n.Name) && n.Has("click")).ToList();
+      var b = buttons.FirstOrDefault();
+      diag = buttons.Count + " unnamed buttons";
+      if (b == null) { PbBridge.Pump(500); continue; }
+      if (!PbBridge.Click(b.Index)) { PbBridge.Pump(500); continue; }
+      var end = DateTime.Now.AddSeconds(3);
+      do { PbBridge.Pump(250); Walk(hwnd); if (!SceneView()) return; } while (DateTime.Now < end);
+      PbBridge.Pump(400 * attempt);
+    }
+    throw new Exception("Pocket Bard did not respond to the Back button after 3 tries (" + diag + ")");
+  }
+
   // The library list is windowed: a tile below the fold isn't in the tree. Tick one filter chip at a time until
   // the tile shows, then click it with that chip still on and untick the chip afterwards (the caller does).
   static string RevealTile(string scene, long hwnd) {
@@ -127,7 +147,7 @@ public static class PocketBard {
     if (hwnd == 0) throw new Exception("Pocket Bard is not open");
     Walk(hwnd);
     if (!string.IsNullOrEmpty(scene) && !(SceneView() && SceneTitle() == scene)) {
-      if (SceneView()) Press(Key("push button|"), "the Back button", hwnd, () => !SceneView());
+      if (SceneView()) Back(hwnd);
       var lib = Key("page tab|Library");
       if (lib != null && !lib.States.Contains("selected")) Press(lib, "the Library tab", hwnd, () => Tiles().Count > 0);
       var tab = Key("page tab|Scenes");
@@ -141,7 +161,7 @@ public static class PocketBard {
       if (!SceneView()) Press(NowPlayingBar(), "the now-playing bar", hwnd, () => SceneView() && SceneTitle() == scene);
       if (chip != null) {
         // The chip is still on in the library behind the scene page: go back, untick it, and come back.
-        Press(Key("push button|"), "the Back button", hwnd, () => !SceneView());
+        Back(hwnd);
         var c = Key("check box|" + chip); if (c != null) ToggleChip(chip, hwnd);
         Press(NowPlayingBar(), "the now-playing bar", hwnd, () => SceneView() && SceneTitle() == scene);
       }
@@ -270,7 +290,7 @@ public static class PocketBard {
     if (hwnd == 0) throw new Exception("Pocket Bard is not open");
     Walk(hwnd);
     bool wasSceneView = SceneView();
-    if (wasSceneView) Press(Key("push button|"), "the Back button", hwnd, () => !SceneView());
+    if (wasSceneView) Back(hwnd);
     var lib = Key("page tab|Library");
     if (lib != null && !lib.States.Contains("selected")) Press(lib, "the Library tab", hwnd, () => Key("page tab|Scenes") != null);
     var start = Find(n => n.Role == "page tab" && (n.Name == "Scenes" || n.Name == "Ambiences" || n.Name == "One-shots") && n.States.Contains("selected"));
