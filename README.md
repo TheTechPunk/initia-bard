@@ -58,16 +58,14 @@ Run `InitiaBard.exe`. Setup opens on the first run, or later by double-clicking 
 5. Tick **Start with Windows**, then press **Done**.
 
 The tray icon (Lore's d20 with a music note) is green when it's connected, amber when Pocket Bard is closed, red when something's wrong (hover
-over it for the reason), and grey when it isn't set up. Right-click it for:
-- Check Pocket Bard now
-- Re-scan Pocket Bard library (about 5 min; nothing plays; making Pocket Bard's window tall finds more)
-- Pause music cues
-- Setup...
-- Start with Windows
-- Check for updates (shows the running version)
-- Install on this PC... / Uninstall...
-- Open log
-- Quit
+over it for the reason), and grey when it isn't set up. Right-click it for quick commands:
+- **Open chat** (Lore's chat window; Initia's Lore page if the face is off), **Ask or note...** (Ctrl+Space),
+  **Undo Lore's last action** (Ctrl+Alt+Z)
+- **Next track**, **Combat music**, **Pause music cues**, **Mark this moment**, **Mute Lore (off the record)**
+- **Open Lore dashboard**
+- **Settings** › Pocket Bard check and re-scan, Setup..., Start with Windows, Lore's face, Stream Deck keys, Lore's
+  mic, Lore's music device, logs, Install / Uninstall (moving to the Config tab in Lore's chat window)
+- Check for updates (shows the running version), Quit
 
 ## Lore's face
 

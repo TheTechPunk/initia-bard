@@ -274,7 +274,7 @@ public static class Mic {
 
 // The tray: Lore's mic submenu (next to "Lore's music device").
 partial class BardApp {
-  void AddMicMenu(ContextMenuStrip menu) {
+  void AddMicMenu(ToolStrip menu) {
     var root = new ToolStripMenuItem("Lore's mic (local listening)");
     root.ToolTipText = "Lore hears you on this PC's mic instead of through Discord: faster Hey Lore, tap to talk with Discord muted.";
     root.DropDownItems.Add("(loading)");

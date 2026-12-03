@@ -25,7 +25,7 @@ partial class BardApp {
   int marksCount; bool cueRunning; DateTime pbPendingUntil = DateTime.MinValue, pbStuckAt = DateTime.MinValue;
   public static string MarksFile { get { return Path.Combine(Setup.Home, "marks-pending.json"); } }
 
-  void AddDeckMenu(ContextMenuStrip menu) {
+  void AddDeckMenu(ToolStrip menu) {
     deckItem.Checked = settings.localApi;
     deckItem.ToolTipText = "Lets the Initia Lore Stream Deck plugin show Lore, Pocket Bard, combat and marks, and press them.";
     deckItem.Click += delegate {
@@ -128,6 +128,7 @@ partial class BardApp {
         case "combat.toggle": return await CombatToggle();
         case "mark.tap": return await MarkTap();
         case "undo.last": return await UndoLast();
+        case "pause.toggle": return await PauseToggle();
         default: return Fail("Unknown command: " + cmd);
       }
     } catch (InitiaException e) {
@@ -163,16 +164,26 @@ partial class BardApp {
     return Ok(Initia.D("state", Initia.S(r, "state")));
   }
 
+  // Mute Lore: off the record (no recording, no Hey Lore) until pressed again.
+  internal bool LorePaused { get { return earsPaused == true || (earsPaused == null && ServerFlag("paused")); } }
+  async Task<Dictionary<string, object>> PauseToggle() {
+    bool on = !LorePaused;
+    var r = await initia.LorePause(on);
+    if (!Equals(r.ContainsKey("ok") ? r["ok"] : null, true)) return Fail(Initia.S(r, "error") ?? "Initia said no.");
+    earsPaused = Equals(r.ContainsKey("paused") ? r["paused"] : null, true);
+    return Ok(Initia.D("paused", earsPaused));
+  }
+
   async Task<Dictionary<string, object>> MarkTap() {
     long at = Ms();
     // The note window opens first: the Director may already be talking.
-    if (api.EarsConnected) api.SendToEars(Initia.D("t", "ears", "cmd", "note", "ms", 3000, "at", at));
+    if (api != null && api.EarsConnected) api.SendToEars(Initia.D("t", "ears", "cmd", "note", "ms", 3000, "at", at));
     Dictionary<string, object> r = null; string why = null;
     try { r = await initia.LoreMark(Initia.D("at", at)); }
     catch (InitiaException e) { why = e.Status == 404 ? "Initia's marks aren't there yet" : e.Message; }
     if (r != null && Equals(r.ContainsKey("ok") ? r["ok"] : null, true)) {
       int n; if (int.TryParse(Initia.S(r, "count"), out n)) marksCount = n; else marksCount++;
-      if (api.EarsConnected) api.SendToEars(Initia.D("t", "ears", "cmd", "note.id", "at", at, "markId", Initia.S(r, "id")));
+      if (api != null && api.EarsConnected) api.SendToEars(Initia.D("t", "ears", "cmd", "note.id", "at", at, "markId", Initia.S(r, "id")));
       return Ok(Initia.D("id", Initia.S(r, "id"), "count", marksCount + PendingMarks().Count));
     }
     // Initia's notes are off or out of reach: keep the mark here and send it later.
