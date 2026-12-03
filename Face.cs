@@ -154,8 +154,22 @@ partial class BardApp {
   void ReshapeFace() {
     if (faceWin == null || dragging) return;
     IntPtr rgn;
-    var b = faceWin.Shape(new List<FaceShape>(lastShapes), FaceAnchor(), out rgn);
+    var b = faceWin.Shape(new List<FaceShape>(lastShapes), FaceAnchor(), out rgn, faceScale);
     faceWin.ApplyShape(b, rgn);
+  }
+  // The page's own devicePixelRatio: how many screen pixels one of its CSS pixels really takes. Windows' DPI for the
+  // window can differ from it (text size, WebView2 zoom, a DPI-unaware process), and then the clip region missed the
+  // face and boxes. 0 = the page didn't say (an older Initia): use the window's DPI as before.
+  float faceScale;
+  string lastScaleLog;
+  float PageScale(Dictionary<string, object> m) {
+    float p = Num(m, "scale");
+    if (p < 0.5f || p > 4f) p = 0;
+    try {
+      string line = "Lore's face: page scale " + p.ToString("0.###") + ", window DPI scale " + (faceWin != null ? faceWin.DpiScale.ToString("0.###") : "?") + ", page " + Num(m, "vw") + "x" + Num(m, "vh");
+      if (line != lastScaleLog) { lastScaleLog = line; Log(line); }
+    } catch { }
+    return p;
   }
   static float Num(Dictionary<string, object> d, string k) { object v; if (!d.TryGetValue(k, out v) || v == null) return 0; try { return Convert.ToSingle(v); } catch { return 0; } }
 
@@ -225,7 +239,7 @@ partial class BardApp {
     string t = Initia.S(m, "t");
     switch (t) {
       case "ready": lastFaceState = null; PushFace(true); break;
-      case "layout": if (from == faceWin) ApplyFaceLayout(m.ContainsKey("rects") ? m["rects"] : null); break;
+      case "layout": if (from == faceWin) { faceScale = PageScale(m); ApplyFaceLayout(m.ContainsKey("rects") ? m["rects"] : null); } break;
       case "open": if (Initia.S(m, "what") == "chat") { if (chatWin != null && chatWin.Visible && chatWin.ContainsFocus) HideChat(); else ShowChat(); } break;
       case "drag": if (from == faceWin) BeginDrag(); break;
       case "menu": ShowFaceMenu(); break;
