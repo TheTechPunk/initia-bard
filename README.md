@@ -18,8 +18,23 @@ newest build). Every change on `main` rebuilds it. Or build it yourself: double-
 C# compiler that ships with Windows.
 
 It isn't code-signed, so the first time you run it Windows may show "Windows protected your PC". Choose
-**More info › Run anyway**. Keep it in a folder you own (Downloads, Documents, Desktop), not Program Files, so it
-can update itself.
+**More info › Run anyway**.
+
+## Install
+
+The first time it runs, it offers to install itself for your Windows user (no admin rights):
+
+- into `%LOCALAPPDATA%\Programs\Initia Bard`, where it keeps updating itself,
+- a **Start menu** shortcut (and, if ticked, a desktop one) called **Lore (Initia Bard)**,
+- **Start with Windows**, pointing at the installed copy,
+- **Lore's face** on,
+- an entry in **Settings › Apps** to uninstall it (or right-click the tray icon › **Uninstall...**). Uninstalling
+  keeps your settings and pairing in `%LOCALAPPDATA%\InitiaBard` unless you tick "also delete".
+
+**Not now** runs the downloaded copy where it is, as before; right-click the tray icon › **Install on this PC...**
+any time. Once it's installed, any other copy you start (an old download, an old shortcut) just starts the
+installed one, after updating it if it's newer. `InitiaBard.exe --here` runs a copy in place anyway (testing).
+Scripted: `--install --quiet`, `--uninstall --quiet [--remove-data]`.
 
 ## Updates
 
@@ -50,12 +65,13 @@ over it for the reason), and grey when it isn't set up. Right-click it for:
 - Setup...
 - Start with Windows
 - Check for updates (shows the running version)
+- Install on this PC... / Uninstall...
 - Open log
 - Quit
 
-## Lore's face (preview, off by default)
+## Lore's face
 
-Right-click the tray icon › **Lore's face (preview)**. A 48 px Lore face appears in the bottom-right corner, on top of
+On when you install (or right-click the tray icon › **Lore's face**). A 48 px Lore face appears in the bottom-right corner, on top of
 everything (Codex must be *borderless windowed*, not exclusive fullscreen), hidden from screen sharing, and
 click-through everywhere except the face and whatever it is showing.
 

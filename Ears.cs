@@ -122,7 +122,7 @@ public static class Ears {
   }
 
   // An ears process left over from a crashed Initia Bard would hold an old key: end it.
-  static void KillStale() {
+  public static void KillStale() {
     string node = Path.Combine(Dir, "node.exe");
     foreach (var p in Process.GetProcessesByName("node")) {
       try { if (string.Equals(p.MainModule.FileName, node, StringComparison.OrdinalIgnoreCase) && (proc == null || p.Id != proc.Id)) { p.Kill(); p.WaitForExit(3000); } } catch { }

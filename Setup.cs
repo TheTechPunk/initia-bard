@@ -5,6 +5,7 @@
 //     %LOCALAPPDATA%\InitiaBard\jab: Windows refuses to load it straight from the Store app's folder.
 //   - Settings (Initia address, this computer's device key encrypted with DPAPI) in %LOCALAPPDATA%\InitiaBard.
 //   - Optional "Start with Windows": HKCU\...\Run "Initia Bard".
+//   - Installed (Install.cs): %LOCALAPPDATA%\Programs\Initia Bard, shortcuts, and a Settings › Apps entry.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -23,6 +24,7 @@ public class BardSettings {
   public int pollSeconds = 2;
   public bool localApi;           // Stream Deck keys (LocalApi.cs): off until ticked in the tray menu
   public string portraitsDir = @"D:\Draw Steel\Portraits"; // Lore's portrait drafts are saved here (the Filen-synced folder)
+  public bool installDeclined;    // "Don't ask again" on the install offer (Install.cs)
 }
 
 public static class Setup {
@@ -107,11 +109,13 @@ public static class Setup {
   /* ---------- start with Windows ---------- */
   public static bool Autostart {
     get { using (var k = Registry.CurrentUser.OpenSubKey(RunKey)) return k != null && k.GetValue("Initia Bard") != null; }
-    set {
-      using (var k = Registry.CurrentUser.CreateSubKey(RunKey)) {
-        if (value) k.SetValue("Initia Bard", "\"" + System.Reflection.Assembly.GetExecutingAssembly().Location + "\"");
-        else if (k.GetValue("Initia Bard") != null) k.DeleteValue("Initia Bard");
-      }
+    set { SetAutostart(value, System.Reflection.Assembly.GetExecutingAssembly().Location); }
+  }
+  // exe: the copy Windows starts (Install.cs points it at the installed one).
+  public static void SetAutostart(bool on, string exe) {
+    using (var k = Registry.CurrentUser.CreateSubKey(RunKey)) {
+      if (on) k.SetValue("Initia Bard", "\"" + exe + "\"");
+      else if (k.GetValue("Initia Bard") != null) k.DeleteValue("Initia Bard");
     }
   }
 }
