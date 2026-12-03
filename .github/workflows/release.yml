@@ -169,6 +169,11 @@ jobs:
           dotnet publish desktop/LoreDesktop.csproj -c Release -p:LoreBuild=$GITHUB_RUN_NUMBER -o out
           cp out/Lore.exe Lore.exe
           ls -la out
+      # Unit tests on the same source (tests/LoreDesktop.Tests): config export/import, the Json shim against the real
+      # JavaScriptSerializer, settings, install paths, live diagnostics.
+      - name: Unit tests
+        shell: bash
+        run: dotnet test tests/LoreDesktop.Tests/LoreDesktop.Tests.csproj -c Release --logger "console;verbosity=normal"
       - name: Check Lore Desktop starts its code without WebView2
         shell: powershell
         run: |
