@@ -25,7 +25,7 @@ import { DeckLink } from "./deck.mjs";
 import { MicEar, MicLink, makeSpotter, opusEncoder, readMicConfig, hotwordsText, backupClip, pruneBackups } from "./mic.mjs";
 import { fileURLToPath } from "node:url";
 
-export const VERSION = "1.7.5";
+export const VERSION = "1.7.6";
 const BASE = (process.env.INITIA_URL || "https://app.initia-ds.com").replace(/\/+$/, "");
 const KEY = process.env.INITIA_KEY || "";
 const DIR = process.env.EARS_DIR || join(process.env.LOCALAPPDATA || process.cwd(), "InitiaBard", "ears-data");
@@ -182,6 +182,8 @@ function readyBeepNow() {
 const talk = { on: false, timer: null, src: {} };
 function talking(on, src) {
   talk.src[src] = on;
+  // Giving the order after the beep: keep the face listening (Initia Bard drops "listening" after 10 s unheard).
+  if (on && directorEar()?.primed) deck.state({ face: "listening" });
   const any = Object.values(talk.src).some(Boolean);
   clearTimeout(talk.timer);
   if (any && !talk.on) { talk.on = true; deck.state({ talking: true }); }

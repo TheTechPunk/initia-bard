@@ -5,11 +5,18 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { createRequire } from "node:module";
-import { hasWake, findModel, makeRecognizer, LocalEar, RATE, TRAILING_MS } from "./localear.mjs";
+import { hasWake, wakeOnly, fixWake, findModel, makeRecognizer, LocalEar, RATE, TRAILING_MS } from "./localear.mjs";
 
 test("wake words the small local model may write", () => {
   for (const t of ["HEY LORE YOU ARE DISMISSED", "hey laura play combat music", "okay lore", "hey lord switch up the track", "ALLURE PLAY TAVERN", "heylor stop"]) assert.ok(hasWake(t), t);
   for (const t of ["the lore of the north", "hey there", "explore the cave", "", "a law was passed"]) assert.equal(hasWake(t), false, t);
+});
+
+test("a stray 'and' or 'um' after Hey Lore is still just the wake (2026-12-03: 'hey lore and' ran as an order)", () => {
+  for (const t of ["hey lore", "hey lore and", "hey lore um", "hey lore uh and", "paylore", "pey lore", "hey lore okay"]) assert.ok(wakeOnly(t), t);
+  for (const t of ["hey lore play some music", "hey lore and play some music", "hey lore next track"]) assert.equal(wakeOnly(t), false, t);
+  assert.ok(wakeOnly(fixWake("pey and")), "spotted 'pey' + stray word");
+  for (const t of ["pay the man", "the payload", "a pale horse"]) assert.equal(hasWake(t), false, t);
 });
 
 const dir = process.env.LORE_EAR_MODEL || join(import.meta.dirname, "model");

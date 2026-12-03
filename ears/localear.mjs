@@ -20,12 +20,15 @@ const FILL_GAP_MS = 60;               // Discord sends nothing while you're quie
 
 // Lenient on purpose: the local model is small and "Lore" comes out many ways. A false hit only cuts a clip early and
 // attaches text; Initia checks the wake words again with its own rules.
-const WAKE = /\b(?:hey|hi|hay|okay|ok)\s+(?:lore|lor|laura|lora|loar|lord|law|lower|lure|lorry|laurie|lori|lorra|lorre|lauren|floor|lor[ae]?s?)\b|\ballure\b|\bhey\s?lor|\bhe\s?lore\b/;
+const WAKE = /\b(?:hey|hi|hay|okay|ok|pey|pay)\s+(?:lore|lor|laura|lora|loar|lord|law|lower|lure|lorry|laurie|lori|lorra|lorre|lauren|floor|lor[ae]?s?)\b|\ballure\b|\bp[ae][yi]?lou?re?\b|\bhey\s?lor|\bhe\s?lore\b/;
 export const hasWake = (text) => WAKE.test(String(text || "").toLowerCase());
 // "Hey Lore" and nothing after it (yet).
+// A stray "and" / "um" after the wake (2026-12-03: "hey lore and" ran as an order, and the real one, "play some music",
+// came next on its own) is still just the wake.
+const STRAY = /\b(?:and|um+|uh+|er+|erm|so|the|a|an|okay|ok|yeah|oh|hmm+|like|now|well)\b/g;
 export function wakeOnly(text) {
   const t = String(text || "").toLowerCase(), m = WAKE.exec(t);
-  return !!m && !t.slice(m.index + m[0].length).replace(/^[a-z]*/, "").replace(/[^a-z0-9]/g, ""); // "heylore": the rest of the word too
+  return !!m && !t.slice(m.index + m[0].length).replace(/^[a-z]*/, "").replace(STRAY, " ").replace(/[^a-z0-9]/g, ""); // "heylore": the rest of the word too
 }
 
 // Two steps (the Director, 2026-12-03): "Hey Lore", a short pause, a beep says he's ready, then the order. After READY_MS
@@ -36,7 +39,7 @@ export const READY_MS = 300;
 // The keyword spotter (mic.mjs, local mic only) heard "Hey Lore", but the small recognizer wrote it as something else
 // ("PEYLORE", "LAW", "HAY LOR") or dropped it: put the wake words back in front, and drop the misheard ones. Only the
 // first two words can be the wake, and only words that sound like "Lore" (or a lone "hey") are dropped.
-const LOREISH = /^(?:[a-z]*l(?:o|aw|au|ow|u)[a-z]*|hey|hay|he|hi|pay|a|ok|okay)$/;
+const LOREISH = /^(?:[a-z]*l(?:o|aw|au|ow|u)[a-z]*|hey|hay|he|hi|pay|pey|a|ok|okay)$/;
 export function fixWake(text) {
   const t = String(text || "").toLowerCase().trim();
   // Wake words the text match knows, near the start: written the one way Initia's own check reads (src/voicecmd.js).
