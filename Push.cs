@@ -127,8 +127,9 @@ public class PushLink {
 // The app's side: start with Begin(), stop on Quit(); a cue nudge runs the poll now (or right after the one running).
 partial class BardApp {
   PushLink push;
-  bool kickAgain;
+  bool kickAgain, kickPending;
   DateTime pushKickAt = DateTime.MinValue;
+  readonly Stopwatch nudgeSw = new Stopwatch(); long nudgeToPoll = -1; // nudge arrived -> poll sent (ms), for timing
   SynchronizationContext uiContext;
 
   void StartPush() {
@@ -147,7 +148,7 @@ partial class BardApp {
   // Poll now. Only while the poll timer runs (not during Setup, after "not paired", or mid-update).
   void KickPoll() {
     if (initia == null || !timer.Enabled) return;
-    pushKickAt = DateTime.UtcNow;
+    pushKickAt = DateTime.UtcNow; kickPending = true; nudgeSw.Restart();
     if (busy) { kickAgain = true; return; }
     var t = Tick();
   }

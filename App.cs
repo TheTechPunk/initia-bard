@@ -272,7 +272,9 @@ partial class BardApp : ApplicationContext {
     busy = true;
     try {
       long hwnd = PocketBard.Window();
-      if ((DateTime.Now - lastRead).TotalSeconds >= 6) {
+      // A push nudge (Push.cs): poll first. Reading Pocket Bard can take a second or more, and the cue is waiting.
+      bool kicked = kickPending; kickPending = false;
+      if (!kicked && (DateTime.Now - lastRead).TotalSeconds >= 6) {
         if (!PbBridge.Ready) now = new PbNow { running = hwnd != 0 }; // the supervisor is bringing the bridge back
         else try { now = PocketBard.Read(hwnd); pbReadFails = 0; } catch (Exception e) { now = new PbNow { running = hwnd != 0 }; pbReadFails++; pbReadError = e.Message; Log("Read failed: " + e.Message); }
         lastRead = DateTime.Now;
@@ -281,6 +283,7 @@ partial class BardApp : ApplicationContext {
       if (DeckOn) body["deck"] = true;
       var list = string.Join("|", PocketBard.SceneList);
       if (list != "" && (list != sentScenes || (DateTime.Now - lastScenes).TotalMinutes >= 10)) { body["scenes"] = PocketBard.SceneList.ToList(); sentScenes = list; lastScenes = DateTime.Now; }
+      if (kicked) nudgeToPoll = nudgeSw.ElapsedMilliseconds;
       var r = await initia.Poll(body);
       if (failures > 0) timer.Interval = Math.Max(1, settings.pollSeconds) * 1000;
       failures = 0; warnedOffline = false;
@@ -336,8 +339,8 @@ partial class BardApp : ApplicationContext {
     }
     cueRunning = false; pbPendingUntil = DateTime.MinValue; PushDeck();
     // Latency for Initia (music_cues.timing): queued -> taken (Initia's clock), Pocket Bard's switch, push or poll.
-    done["timing"] = Initia.D("waited", waited, "switch", sw.ElapsedMilliseconds, "via", via);
-    if (waited != null) Log("  reached via " + via + " after " + waited + " ms in Initia.");
+    done["timing"] = Initia.D("waited", waited, "switch", sw.ElapsedMilliseconds, "via", via, "nudge", via == "push" ? (object)nudgeToPoll : null);
+    if (waited != null) Log("  reached via " + via + " after " + waited + " ms in Initia" + (via == "push" ? " (nudge to poll " + nudgeToPoll + " ms)" : "") + ".");
     await initia.Done(done);
   }
 
