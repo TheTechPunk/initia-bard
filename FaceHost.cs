@@ -250,8 +250,8 @@ public class FaceWindow : Form {
 
   // The face: size the window to the page's shapes and clip it to them. Each shape: offsets from the window's
   // bottom-right corner, size and corner radius, in CSS px.
-  public Rectangle Shape(List<FaceShape> rects, Point anchor, out IntPtr region) {
-    float s = DpiScale;
+  public Rectangle Shape(List<FaceShape> rects, Point anchor, out IntPtr region, float pageScale = 0) {
+    float s = pageScale > 0 ? pageScale : DpiScale;
     if (rects.Count == 0) rects.Add(new FaceShape { X = 4, Y = 4, W = 48, H = 48, R = 24 });
     int W = (int)Math.Ceiling(rects.Max(r => r.X + r.W) * s), H = (int)Math.Ceiling(rects.Max(r => r.Y + r.H) * s);
     region = Native.CreateRectRgn(0, 0, 0, 0);
