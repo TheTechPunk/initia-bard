@@ -235,7 +235,9 @@ function onInitia(m) {
   }
   if (m.t === "vserver") { log(`Voice server: ${m.d?.endpoint ? "endpoint received" : "no endpoint"}`); S.server = m.d; return S.adapter?.onVoiceServerUpdate(m.d); }
   if (m.t === "allow") { S.allow = new Set((m.ids || []).map(String)); log(`Opted in: ${S.allow.size}`); return; }
-  if (m.t === "pause") { S.paused = !!m.on; log(S.paused ? "Paused (off the record)" : "Listening again"); return; }
+  // report() at once: Lore's face (REC dot, recording glow) follows a pause or resume the moment it's ordered from
+  // any surface ("pause the recording" in the chat, Discord, "Hey Lore"), not at the next 15-second report.
+  if (m.t === "pause") { S.paused = !!m.on; log(S.paused ? "Paused (off the record)" : "Listening again"); if (S.paused) { EAR?.clip?.finish?.(); micState(); } report(); return; }
   if (m.t === "music") { music.set(m); return report(); }
   if (m.t === "say") { say(m).catch((e) => { log("Couldn't speak:", e.message); toInitia({ t: "said", id: m.id || null, ok: false, error: String(e.message).slice(0, 200) }); }); return; }
   if (m.t === "names") { useNames(m.list); return; }
