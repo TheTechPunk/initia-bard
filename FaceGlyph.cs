@@ -53,6 +53,8 @@ sealed class FaceGlyph : Form {
   public void MoveTo(Point br) { if (frame != null) Paint(br); }
 
   Point lastBr;
+  // The top-left of what the face shows on screen (physical px), for placing the chat and quick bar next to it.
+  public Rectangle Box { get { return frame != null ? new Rectangle(lastBr.X - frame.Width, lastBr.Y - frame.Height, frame.Width, frame.Height) : Rectangle.Empty; } }
   void Paint(Point br) {
     if (!IsHandleCreated || frame == null) return;
     lastBr = br;

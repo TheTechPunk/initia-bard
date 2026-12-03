@@ -46,6 +46,11 @@ jobs:
           node --test ogg.test.mjs music.test.mjs speech.test.mjs localear.test.mjs deck.test.mjs mic.test.mjs
           rm -rf model/test_wavs
           cp "$(command -v node)" node.exe
+          # sherpa-onnx's onnxruntime.dll next to node.exe: Windows 11 ships an older onnxruntime.dll (1.17) in
+          # System32, and Node's DLL search finds the app's folder before System32 but not the addon's own folder,
+          # so without this the ears crash at start ("requested API version [28] is not available ... 1.17.1").
+          cp node_modules/sherpa-onnx-win-x64/*.dll .
+          test -f onnxruntime.dll && test -f sherpa-onnx-c-api.dll
           rm -f ogg.test.mjs music.test.mjs speech.test.mjs localear.test.mjs deck.test.mjs mic.test.mjs
           cd ..
           powershell -NoProfile -Command "Compress-Archive -Path ears\* -DestinationPath LoreEars.zip -Force"
