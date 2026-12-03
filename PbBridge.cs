@@ -30,6 +30,8 @@ public static class PbBridge {
   [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate void D_rel(int vm, long o);
   [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Unicode)] delegate bool D_val(int vm, long ac, StringBuilder v, short len);
   [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate bool D_do(int vm, long ac, IntPtr todo, out int fail);
+  [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Unicode)] delegate bool D_setText(int vm, long ac, string text);
+  static D_setText setText;
   static D_run windowsRun; static D_isJ isJavaWindow; static D_ctxH contextFromHwnd; static D_info contextInfo, actionsOf;
   static D_child childAt; static D_rel release; static D_val currentValue; static D_do doActions;
 
@@ -54,6 +56,7 @@ public static class PbBridge {
     contextInfo = F<D_info>("getAccessibleContextInfo"); actionsOf = F<D_info>("getAccessibleActions");
     childAt = F<D_child>("getAccessibleChildFromContext"); release = F<D_rel>("releaseJavaObject");
     currentValue = F<D_val>("getCurrentAccessibleValueFromContext"); doActions = F<D_do>("doAccessibleActions");
+    try { setText = F<D_setText>("setTextContents"); } catch { setText = null; } // optional: library search only
     info = Marshal.AllocHGlobal(INFO); acts = Marshal.AllocHGlobal(ACTS);
     windowsRun(); Pump(2500);
     Ready = true;
@@ -112,7 +115,14 @@ public static class PbBridge {
     }
   }
 
-  // Press one control from the latest walk with the bridge's "click" action. The only action this helper uses.
+  // Put text into one text field from the latest walk (the bridge's setTextContents: no keystrokes, no focus change).
+  // Used only for Pocket Bard's library search, as a last resort (the Director approved it, 3 Dec 2026).
+  public static bool SetText(int index, string text) {
+    if (setText == null || index < 0 || index >= Nodes.Count) return false;
+    try { return setText(vm, Acs[index], text); } catch { return false; }
+  }
+
+  // Press one control from the latest walk with the bridge's "click" action.
   public static bool Click(int index) {
     if (index < 0 || index >= Nodes.Count) return false;
     if (!Nodes[index].Has("click")) return false;

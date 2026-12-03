@@ -150,7 +150,26 @@ public static class PocketBard {
       if (on.Count >= 2) break;
     }
     ClearChips(hwnd);
+    if (SearchFor(scene, hwnd)) return new List<string>();
     return null;
+  }
+
+  // Last resort (the Director approved it, 3 Dec 2026): Pocket Bard's search (the magnifier, top right). The exact
+  // scene name goes into the search field through the bridge; true when a clickable item with that exact name shows.
+  // Logs what the search shows the first time, since this path hasn't been seen working yet.
+  static bool searchLogged;
+  static PbNode SearchField() { return Find(n => n.Role == "text" || n.Role == "edit"); }
+  static PbNode SearchHit(string scene) { return Find(n => n.Name == scene && n.Has("click") && n.Role != "check box" && n.Role != "page tab"); }
+  static bool SearchFor(string scene, long hwnd) {
+    var btn = Key("push button|Search");
+    if (btn == null && SearchField() == null) return false;
+    try { if (SearchField() == null) Press(btn, "Search", hwnd, () => SearchField() != null); } catch (Exception e) { Log("Search: no text field after the magnifier (" + e.Message + ")"); return false; }
+    var f = SearchField();
+    if (f == null || !PbBridge.SetText(f.Index, scene)) { Log("Search: couldn't fill the search field"); return false; }
+    var end = DateTime.Now.AddSeconds(4);
+    do { PbBridge.Pump(300); Walk(hwnd); if (SearchHit(scene) != null) break; } while (DateTime.Now < end);
+    if (!searchLogged) { searchLogged = true; Log("Search shows: " + string.Join(" ; ", PbBridge.Nodes.Where(n => n.Has("click") || n.Role == "text" || n.Role == "edit").Take(40).Select(n => n.Role + "|" + n.Name + "|" + n.Actions))); }
+    return SearchHit(scene) != null;
   }
 
   // The scene's Pocket Bard tags from pb-catalog.json (Re-scan), rarest across the library first.
@@ -192,9 +211,12 @@ public static class PocketBard {
       var tab = Key("page tab|Scenes");
       if (tab != null && !tab.States.Contains("selected") && !Tiles().Any(t => t.Name == scene)) Press(tab, "the Scenes tab", hwnd, () => Tiles().Count > 0);
       ClearChips(hwnd);
+      // A search left from the last switch would filter the library: empty it first.
+      var sf = SearchField();
+      if (sf != null && PbBridge.SetText(sf.Index, "")) { PbBridge.Pump(600); Walk(hwnd); }
       var tile = Tiles().FirstOrDefault(t => t.Name == scene);
       var chips = tile == null ? RevealTile(scene, hwnd) : null;
-      if (chips != null) tile = Tiles().FirstOrDefault(t => t.Name == scene);
+      if (chips != null) tile = Tiles().FirstOrDefault(t => t.Name == scene) ?? SearchHit(scene);
       if (tile == null) throw new Exception("Scene '" + scene + "' isn't in Pocket Bard's library. Download it in Pocket Bard first.");
       Press(tile, "the '" + scene + "' tile", hwnd, () => { var b = NowPlayingBar(); return (b != null && b.Name == scene) || (SceneView() && SceneTitle() == scene); });
       if (chips != null && !SceneView()) ClearChips(hwnd);
