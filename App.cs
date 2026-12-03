@@ -24,7 +24,7 @@ static class Program {
     if (imp >= 0 && imp + 1 < args.Length) {
       Application.EnableVisualStyles();
       bool running; using (var probe = new Mutex(false, @"Local\InitiaBard")) { running = !probe.WaitOne(0); if (!running) probe.ReleaseMutex(); }
-      if (running) { MessageBox.Show("Quit Lore Desktop or Initia Bard first (right-click its tray icon › Quit), then open the file again.", Brand.Name); return; }
+      if (running) { MessageBox.Show("Quit Lore Desktop or " + Brand.OldApp + " first (right-click its tray icon › Quit), then open the file again.", Brand.Name); return; }
       ConfigTransfer.ImportWithDialog(args[imp + 1]);
       args = new string[0];
     }
@@ -39,7 +39,7 @@ static class Program {
       // Lore Desktop while Initia Bard runs: offer to close it and take over (same pairing, same folder).
       if (!first && !handover && Brand.IsLore && Process.GetProcessesByName("InitiaBard").Length > 0) {
         Application.EnableVisualStyles();
-        if (MessageBox.Show("Initia Bard is running. Close it and run Lore Desktop instead? Same pairing, same settings.", Brand.Name, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) {
+        if (MessageBox.Show(Brand.OldApp + " is running. Close it and run Lore Desktop 2.0 instead? Same pairing, same settings.", Brand.Name, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) {
           foreach (var p in Process.GetProcessesByName("InitiaBard")) { try { p.Kill(); p.WaitForExit(5000); } catch { } }
           Ears.KillStale();
           try { first = m.WaitOne(TimeSpan.FromSeconds(10)); } catch (AbandonedMutexException) { first = true; }
@@ -52,7 +52,7 @@ static class Program {
         try { forwarded = Installer.OfferOrForward(!first); } catch (Exception e) { BardApp.Log("Install check failed: " + e.Message); }
         if (forwarded) { if (first) m.ReleaseMutex(); return; }
       }
-      if (!first) { MessageBox.Show("Lore Desktop or Initia Bard is already running (look for its icon in the tray).", Brand.Name); return; }
+      if (!first) { MessageBox.Show("Lore Desktop or " + Brand.OldApp + " is already running (look for its icon in the tray).", Brand.Name); return; }
       // Crashes are logged and queued for Initia (Reports.cs), then sent on the next start or poll.
       Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
       Application.ThreadException += (s, e) => { BardApp.Log("Unexpected error: " + e.Exception); Reports.Add("unhandled-exception", e.Exception); };
@@ -97,6 +97,7 @@ partial class BardApp : ApplicationContext {
     menu.Items.Add(askItem);
     menu.Items.Add(undoItem);
     menu.Items.Add(new ToolStripSeparator());
+    if (Brand.IsLore) menu.Items.Add(new ToolStripMenuItem(Brand.MusicLabel) { Enabled = false });
     menu.Items.Add("Next track", null, delegate { Quick("pb.next", null); });
     var combatItem = new ToolStripMenuItem("Combat music", null, delegate { Quick("combat.toggle", null); });
     menu.Items.Add(combatItem);
@@ -131,7 +132,7 @@ partial class BardApp : ApplicationContext {
     sm.Items.Add("Copy diagnostics", null, delegate { CopyDiagnostics(); });
     sm.Items.Add("Export config...", null, delegate { ConfigTransfer.ExportWithDialog(); });
     sm.Items.Add("Import config...", null, delegate { if (ConfigTransfer.ImportWithDialog(null)) Restart(); });
-    if (Brand.IsLore) sm.Items.Add("Go back to Initia Bard", null, delegate { if (Handover.BackToInitiaBard()) { Quit(); try { Process.Start(new ProcessStartInfo(Handover.InitiaBardExe, "--handover") { UseShellExecute = false }); } catch (Exception e) { Log("Couldn't start Initia Bard: " + e.Message); } } });
+    if (Brand.IsLore) sm.Items.Add("Go back to " + Brand.OldApp, null, delegate { if (Handover.BackToInitiaBard()) { Quit(); try { Process.Start(new ProcessStartInfo(Handover.InitiaBardExe, "--handover") { UseShellExecute = false }); } catch (Exception e) { Log("Couldn't start " + Brand.OldApp + ": " + e.Message); } } });
     AddInstallMenu(sm);
     // Settings stay here until the Config tab is final (Director, 2026-12-03); then a single "Config..." replaces them.
     menu.Items.Add(settingsItem);
@@ -519,10 +520,10 @@ class SetupForm : Form {
 
   public SetupForm(BardSettings settings, Action onBridgeStarted) {
     s = settings; onBridge = onBridgeStarted;
-    Text = "Initia Bard setup"; Icon = BardApp.BardIcon("green", new Size(32, 32)); Width = 560; Height = 560; FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen;
+    Text = Brand.Name + " setup"; Icon = BardApp.BardIcon("green", new Size(32, 32)); Width = 560; Height = 560; FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen;
     Font = new Font("Segoe UI", 9.5f);
     var y = 12;
-    Controls.Add(new Label { Text = "Initia Bard plays Initia's music cues in Pocket Bard. It presses Pocket Bard's buttons by name (Java Access Bridge): no keyboard, no mouse, works minimized.", Left = 14, Top = y, Width = 520, Height = 40 });
+    Controls.Add(new Label { Text = (Brand.IsLore ? "Initia Bard (powered by Lore)" : "Initia Bard") + " plays Initia's music cues in Pocket Bard. It presses Pocket Bard's buttons by name (Java Access Bridge): no keyboard, no mouse, works minimized.", Left = 14, Top = y, Width = 520, Height = 40 });
     y += 48;
     y = Step(y, "1. Pocket Bard", pbStatus, pbBtn, "Check", delegate { CheckPb(); });
     y = Step(y, "2. Java Access Bridge (for your Windows user only)", jabStatus, jabBtn, "Turn on", delegate { FixBridge(); });
@@ -537,7 +538,7 @@ class SetupForm : Form {
     y = Step(y, "4. Pair with Initia", pairStatus, pairBtn, "Get code", async delegate { await StartPair(); });
     codeLabel.Left = 30; codeLabel.Top = y; codeLabel.Width = 500; codeLabel.Height = 44; codeLabel.Font = new Font("Segoe UI", 20f, FontStyle.Bold); Controls.Add(codeLabel);
     y += 52;
-    autoBox.Text = "Start Initia Bard when I sign in to Windows"; autoBox.Left = 14; autoBox.Top = y; autoBox.Width = 400; autoBox.Checked = Setup.Autostart || string.IsNullOrEmpty(s.deviceKey); Controls.Add(autoBox);
+    autoBox.Text = "Start " + Brand.Name + " when I sign in to Windows"; autoBox.Left = 14; autoBox.Top = y; autoBox.Width = 400; autoBox.Checked = Setup.Autostart || string.IsNullOrEmpty(s.deviceKey); Controls.Add(autoBox);
     doneBtn.Text = "Done"; doneBtn.Left = 430; doneBtn.Top = y + 30; doneBtn.Width = 90; doneBtn.Click += delegate { Save(); Close(); }; Controls.Add(doneBtn);
     Shown += async delegate { CheckPb(); CheckBridge(); if (Setup.BridgeOn()) await CheckNet(); ShowPaired(); };
   }
