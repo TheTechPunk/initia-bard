@@ -132,7 +132,7 @@ sealed class Hotkeys : NativeWindow, IDisposable {
     map[id] = run; return true;
   }
   public void Clear() { foreach (var id in map.Keys.ToList()) Native.UnregisterHotKey(Handle, id); map.Clear(); }
-  protected override void WndProc(ref Message m) {
+  protected override void WndProc(ref System.Windows.Forms.Message m) {
     Action a;
     if (m.Msg == Native.WM_HOTKEY && map.TryGetValue(m.WParam.ToInt32(), out a)) { try { a(); } catch (Exception e) { BardApp.Log("Hotkey: " + e.Message); } return; }
     base.WndProc(ref m);
@@ -165,7 +165,10 @@ public class FaceWindow : Form {
     ShowInTaskbar = false;
     BackColor = Color.FromArgb(9, 17, 13);
     if (kind == FaceKind.Chat) {
-      FormBorderStyle = FormBorderStyle.Sizable; MinimumSize = new Size(320, 360); Size = new Size(440, 640);
+      // No Windows title bar (Director, 2026-12-03): the page draws Lore's own (drag, pin, minimize, close). A thin
+      // frame round the page stays ours so the edges still resize the window (WndProc's hit test).
+      FormBorderStyle = FormBorderStyle.None; MinimumSize = new Size(320, 360); Size = new Size(440, 640);
+      Padding = new Padding(ResizeEdge);
       try { Icon = Icon.ExtractAssociatedIcon(Brand.ExePath); } catch { }
     } else {
       FormBorderStyle = FormBorderStyle.None; TopMost = true;
@@ -187,10 +190,38 @@ public class FaceWindow : Form {
   }
   protected override bool ShowWithoutActivation { get { return Kind == FaceKind.Face; } }
 
+  // ---- the chat window without a Windows title bar ----
+  const int ResizeEdge = 4;
+  [DllImport("user32.dll")] static extern bool ReleaseCapture();
+  [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+  // The page's title bar was pressed: hand Windows the drag, exactly as if the title bar were its own.
+  public void DragMove() {
+    if (Kind != FaceKind.Chat || !IsHandleCreated) return;
+    ReleaseCapture(); SendMessage(Handle, 0xA1 /* WM_NCLBUTTONDOWN */, (IntPtr)2 /* HTCAPTION */, IntPtr.Zero);
+  }
+  protected override void WndProc(ref System.Windows.Forms.Message m) {
+    if (Kind == FaceKind.Chat && m.Msg == 0x84 /* WM_NCHITTEST */) {
+      base.WndProc(ref m);
+      long lp = m.LParam.ToInt64();
+      var p = PointToClient(new Point((short)(lp & 0xFFFF), (short)((lp >> 16) & 0xFFFF)));
+      int e = (int)Math.Ceiling(ResizeEdge * DpiScale) + 2;
+      bool l = p.X < e, r = p.X >= ClientSize.Width - e, t = p.Y < e, b = p.Y >= ClientSize.Height - e;
+      int hit = t && l ? 13 : t && r ? 14 : b && l ? 16 : b && r ? 17 : l ? 10 : r ? 11 : t ? 12 : b ? 15 : 0;
+      if (hit != 0) m.Result = (IntPtr)hit;
+      return;
+    }
+    base.WndProc(ref m);
+  }
+
   protected override void OnHandleCreated(EventArgs e) {
     base.OnHandleCreated(e);
     try { Native.SetWindowDisplayAffinity(Handle, Native.WDA_EXCLUDEFROMCAPTURE); } catch { }
-    if (Kind == FaceKind.Chat) { int on = 1; try { Native.DwmSetWindowAttribute(Handle, 20 /* immersive dark mode */, ref on, 4); } catch { } }
+    if (Kind == FaceKind.Chat) {
+      int on = 1; try { Native.DwmSetWindowAttribute(Handle, 20 /* immersive dark mode */, ref on, 4); } catch { }
+      // Windows 11: rounded corners and a thin Lore-green outline on the borderless window (ignored on Windows 10).
+      int round = 2; try { Native.DwmSetWindowAttribute(Handle, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, ref round, 4); } catch { }
+      int border = 0x00375A2A; /* #2a5a37 as COLORREF */ try { Native.DwmSetWindowAttribute(Handle, 34 /* DWMWA_BORDER_COLOR */, ref border, 4); } catch { }
+    }
   }
   protected override void OnFormClosing(FormClosingEventArgs e) {
     if (!Quitting && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); return; }
