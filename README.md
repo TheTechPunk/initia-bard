@@ -103,6 +103,11 @@ sends each burst of speech to Initia as a short clip. Only people who opted in (
 - It holds no Discord token. Lore's own Discord connection, inside Initia, asks Discord to join and passes the
   short-lived voice pass along.
 - Clips that can't be uploaded wait in `%LOCALAPPDATA%\InitiaBard\ears-data\spool` and are retried every 30 seconds.
+- **Hey Lore, heard locally:** the Director's own track also goes through an offline speech model on this PC
+  (sherpa-onnx streaming Zipformer, English, shipped inside LoreEars.zip; nothing leaves the PC for it). It hears the
+  end of a sentence about half a second after the Director stops, so a "Hey Lore, ..." clip is sent right then with
+  its words, and Initia acts without waiting for the cloud transcript. Nobody else's audio goes through it. If the
+  model is missing, the log says "Local listening off" and everything works as before.
 - Its log: tray menu › **Open Lore's ears log**.
 - Source: [`ears/`](ears) (Node, `@discordjs/voice` with Discord's end-to-end voice encryption).
 

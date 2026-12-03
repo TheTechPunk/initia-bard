@@ -1,7 +1,7 @@
 {
   "name": "initia-lore-ears",
   "private": true,
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Lore at the table: records the Discord voice channel for Initia. Started by Initia Bard.",
   "type": "module",
   "main": "ears.mjs",
@@ -11,6 +11,7 @@
   "dependencies": {
     "@discordjs/voice": "0.19.2",
     "opusscript": "0.1.1",
+    "sherpa-onnx-node": "2.0.1",
     "ws": "8.18.3"
   }
 }
