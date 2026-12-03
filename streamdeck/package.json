@@ -1,0 +1,21 @@
+{
+  "name": "initia-lore-streamdeck",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Lore's Stream Deck keys: Lore (tap to talk), Pocket Bard, Combat, Mark. Talks only to Initia Bard on this PC (Lore Local API v1, ../LOCAL_API.md).",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test test/*.test.mjs",
+    "pack": "node build.mjs && streamdeck pack com.initia.lore.sdPlugin --output dist --force"
+  },
+  "dependencies": {
+    "@elgato/streamdeck": "1.4.1",
+    "ws": "8.18.3"
+  },
+  "devDependencies": {
+    "@elgato/cli": "1.10.6",
+    "@resvg/resvg-js": "2.6.2",
+    "esbuild": "0.25.12"
+  }
+}

@@ -91,6 +91,26 @@ application to cut every computer off at once.
 | `Setup.cs` | Bridge on/off, the DLL copy, settings (key encrypted with DPAPI), Start with Windows |
 | `Updater.cs` | Auto-update: check, download, verify, swap the exe, restart |
 | `Reports.cs` | Error reports to Initia for Lore (queued on disk while offline; no keys, tokens or file contents) |
+| `LocalApi.cs`, `Deck.cs` | Stream Deck keys: the Lore Local API on 127.0.0.1 ([LOCAL_API.md](LOCAL_API.md)) and the commands behind each key |
+| `streamdeck/` | The Initia Lore Stream Deck plugin (Node, Elgato SDK); released as `InitiaLore.streamDeckPlugin` |
+
+## Stream Deck keys
+
+Four live keys for the bottom row of a Stream Deck: **Lore** (tap, then speak; shows his face and turns to Trouble
+when something breaks), **Pocket Bard** (scene, music state and status; press = switch up the track silently,
+hold 1 s = back), **Combat** (Start; in a fight round and Malice, press ends it) and **Mark** (bookmark this minute;
+keep talking within 3 s for a spoken note).
+
+1. Right-click the Initia Bard tray icon and tick **Stream Deck keys** (off until you do).
+2. Download **[InitiaLore.streamDeckPlugin](https://github.com/TheTechPunk/initia-bard/releases/latest/download/InitiaLore.streamDeckPlugin)**
+   and double-click it. The Stream Deck app installs it.
+3. In the Stream Deck app, open the **Initia Lore** group on the right and drag Lore, Pocket Bard, Combat and Mark
+   onto the keys you want.
+
+The plugin talks only to Initia Bard on this PC ([LOCAL_API.md](LOCAL_API.md)) and holds no keys. A key that says
+"Initia Bard not linked" means the tick in step 1 is off or Initia Bard isn't running. Tap to talk listens through
+your Discord track for now, so your Discord mic must be on. Mark and undo need the Lore desktop flags on in Initia
+(Lore > Memory > Lore desktop); until then marks wait on this PC and go up later.
 
 ## Lore at the table (recording the voice channel)
 

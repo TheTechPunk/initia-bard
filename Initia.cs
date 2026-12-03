@@ -57,6 +57,11 @@ public class Initia {
   public Task<Dictionary<string, object>> PortraitDone(Dictionary<string, object> body) { body["version"] = Version; return SendAsync("POST", "/bard/portrait/done", body); }
   public Task<Dictionary<string, object>> Sounds(Dictionary<string, object> body) { body["version"] = Version; return SendAsync("POST", "/bard/sounds", body); }
   public Task<Dictionary<string, object>> Catalog(Dictionary<string, object> body) { return SendAsync("POST", "/bard/catalog", body); }
+  // Stream Deck keys (Deck.cs, LOCAL_API.md): silent music and combat (initia src/deck.js), marks and undo (src/lorenotes).
+  public Task<Dictionary<string, object>> Deck(Dictionary<string, object> body) { body["version"] = Version; body["source"] = "deck"; return SendAsync("POST", "/bard/deck", body); }
+  public Task<Dictionary<string, object>> LoreMark(Dictionary<string, object> body) { return SendAsync("POST", "/bard/lore/mark", body); }
+  public Task<Dictionary<string, object>> LoreMarks() { return SendAsync("GET", "/bard/lore/marks", null); }
+  public Task<Dictionary<string, object>> UndoLast() { return SendAsync("POST", "/bard/lore/undo-last", D("source", "deck")); }
 
   public Task<Dictionary<string, object>> UpdateInfo() { return SendAsync("GET", "/bard/update", null); }
   // Streams the new InitiaBard.exe to a file (no JSON on success).

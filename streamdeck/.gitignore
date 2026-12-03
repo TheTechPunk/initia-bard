@@ -1,0 +1,5 @@
+node_modules/
+dist/
+com.initia.lore.sdPlugin/bin/
+com.initia.lore.sdPlugin/imgs/
+com.initia.lore.sdPlugin/logs/

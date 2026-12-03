@@ -90,3 +90,68 @@ test("one breath: 'Hey Lore, play tavern' without a pause never beeps", () => {
   assert.deepEqual(ready, []);
   assert.equal(finals[0].text, "hey lore play tavern");
 });
+
+test("Stream Deck tap: the next sentence is the order, with no 'Hey Lore' said", async () => {
+  let clock = 1000, endNow = false;
+  const finals = [], expired = [];
+  const ear = new LocalEar(scripted([{ text: "PLAY COMBAT MUSIC", end: true, endNow: () => endNow }]), { onFinal: (f) => finals.push(f), onExpire: (p) => expired.push(p), now: () => clock });
+  ear.prime({ ms: 8000 });
+  clock += 1200; ear.feed(new Float32Array(960).fill(0.1));
+  endNow = true; clock += 600; ear.tick();
+  assert.equal(finals.length, 1);
+  assert.equal(finals[0].text, "hey lore play combat music");
+  assert.equal(finals[0].wake, true); assert.equal(finals[0].tap, true);
+  assert.equal(expired.length, 0);
+});
+
+test("Stream Deck tap with nothing said closes quietly: no bare 'Hey Lore' goes to Initia", () => {
+  let clock = 1000;
+  const finals = [], expired = [];
+  const ear = new LocalEar(scripted([]), { onFinal: (f) => finals.push(f), onExpire: (p) => expired.push(p), now: () => clock });
+  ear.prime({ ms: 8000 });
+  clock += 7000; ear.tick(); assert.equal(expired.length, 0);
+  clock += 1500; ear.tick();
+  assert.equal(expired.length, 1); assert.deepEqual(finals, []);
+  assert.equal(ear.primed, null);
+});
+
+test("Stream Deck tap, then a second tap cancels the window", () => {
+  let clock = 1000, endNow = false;
+  const finals = [];
+  const ear = new LocalEar(scripted([{ text: "SOMETHING AT THE TABLE", end: true, endNow: () => endNow }]), { onFinal: (f) => finals.push(f), now: () => clock });
+  ear.prime({ ms: 8000 });
+  assert.equal(ear.cancel(), true);
+  ear.feed(new Float32Array(960).fill(0.1)); endNow = true; clock += 600; ear.tick();
+  assert.equal(finals.length, 1); assert.equal(finals[0].wake, false); assert.equal(finals[0].tap, undefined);
+});
+
+test("Mark key: the sentence inside the window is a note, never an order (even with 'Hey Lore' in it)", () => {
+  let clock = 1000, endNow = false;
+  const finals = [];
+  const ear = new LocalEar(scripted([{ text: "HEY LORE ZHARIX TOOK THE SIGIL", end: true, endNow: () => endNow }]), { onFinal: (f) => finals.push(f), now: () => clock });
+  ear.prime({ ms: 3000, note: true });
+  clock += 800; ear.feed(new Float32Array(960).fill(0.1));
+  endNow = true; clock += 600; ear.tick();
+  assert.equal(finals.length, 1);
+  assert.equal(finals[0].note, true); assert.equal(finals[0].wake, false);
+  assert.equal(finals[0].text, "hey lore zharix took the sigil");
+});
+
+test("Mark key while already talking: that sentence is the note", () => {
+  let clock = 1000, endNow = false;
+  const finals = [];
+  const ear = new LocalEar(scripted([{ text: "THE DOOR IS TRAPPED", end: true, endNow: () => endNow }]), { onFinal: (f) => finals.push(f), now: () => clock });
+  ear.feed(new Float32Array(960).fill(0.1));
+  ear.prime({ ms: 3000, note: true });
+  endNow = true; clock += 600; ear.tick();
+  assert.equal(finals.length, 1); assert.equal(finals[0].note, true);
+});
+
+test("Mark key with nothing said: the window closes quietly", () => {
+  let clock = 1000;
+  const finals = [], expired = [];
+  const ear = new LocalEar(scripted([]), { onFinal: (f) => finals.push(f), onExpire: (p) => expired.push(p), now: () => clock });
+  ear.prime({ ms: 3000, note: true });
+  clock += 3100; ear.tick();
+  assert.equal(expired.length, 1); assert.equal(expired[0].note, true); assert.deepEqual(finals, []);
+});

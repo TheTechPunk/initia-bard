@@ -21,9 +21,10 @@ import { oggOpus, packetSamples } from "./ogg.mjs";
 import { Music } from "./music.mjs";
 import { parseWav, toFrames, readyBeep } from "./speech.mjs";
 import { LocalEar, findModel, makeRecognizer, opusDecoder, PRIMED_MS } from "./localear.mjs";
+import { DeckLink } from "./deck.mjs";
 import { fileURLToPath } from "node:url";
 
-export const VERSION = "1.5.0";
+export const VERSION = "1.6.0";
 const BASE = (process.env.INITIA_URL || "https://app.initia-ds.com").replace(/\/+$/, "");
 const KEY = process.env.INITIA_KEY || "";
 const DIR = process.env.EARS_DIR || join(process.env.LOCALAPPDATA || process.cwd(), "InitiaBard", "ears-data");
@@ -39,6 +40,30 @@ const log = (...a) => {
 if (!KEY) { log("No Initia key (INITIA_KEY). Initia Bard starts the ears after pairing."); process.exit(2); }
 
 const S = { director: process.env.DIRECTOR_ID || null, ws: null, adapter: null, server: null, conn: null, want: null, allow: new Set(), paused: false, clips: 0, failed: 0, state: "idle", backoff: 1000, bot: null };
+/* ---------------- Stream Deck keys (deck.mjs, Initia Bard's Lore Local API) ---------------- */
+// talk: the Lore key, as if "Hey Lore" was said (ready beep, then the order). note: the Mark key; Initia Bard sends the
+// mark's id a moment later (note.id) so the note lands on it. cancel: a second tap on the Lore key.
+const note = { id: null, at: 0 };
+const deck = new DeckLink({
+  log,
+  onCommand: (m) => {
+    const ear = directorEar();
+    if (m.cmd === "cancel") { if (ear?.cancel()) log("Tap to talk: cancelled"); deck.state({ face: "ready" }); return; }
+    if (m.cmd === "note.id") { if (!note.at || Number(m.at) === note.at) note.id = m.markId ? String(m.markId).slice(0, 40) : null; return; }
+    if (!ear) { log("Stream Deck: local listening is off, so the Lore and Mark keys can't open a window"); deck.state({ face: "ready" }); return; }
+    if (m.cmd === "talk") {
+      ear.prime({ ms: Math.max(2000, Math.min(15000, Number(m.ms) || PRIMED_MS)) });
+      const ok = music.say(READY_BEEP, { id: "ready" });
+      log(`Tap to talk${ok ? " (ready beep)" : " (no beep: not in a voice channel)"}`);
+      deck.state({ face: "listening" });
+    } else if (m.cmd === "note") {
+      note.id = null; note.at = Number(m.at) || Date.now();
+      ear.prime({ ms: Math.max(1000, Math.min(10000, Number(m.ms) || 3000)), note: true });
+      log("Mark: note window open");
+    }
+  },
+}).start();
+
 // Initia Bard reads "@bard {...}" lines on our output; it answers by writing the audio to our input.
 const music = new Music({ log, bard: (o) => process.stdout.write("@bard " + JSON.stringify(o) + "\n"), input: (() => { try { return process.stdin; } catch { return null; } })(), stateFile: join(DIR, "audio.json"), onChange: () => report(), toInitia: (o) => toInitia(o) });
 setInterval(() => music.checkTray(), 2000);
@@ -61,15 +86,29 @@ function directorEar() {
     EAR.ear = new LocalEar(EAR.rec, {
       onWake: (text) => log(`Heard locally: "${text.toLowerCase()}"`),
       // "Hey Lore" and a pause: the ready beep, from here (no round trip), and the clip stays open for the order.
-      onReady: () => { const ok = music.say(READY_BEEP, { id: "ready" }); log(ok ? "Ready beep" : "Ready (no beep: not in a voice channel)"); },
+      onReady: () => { const ok = music.say(READY_BEEP, { id: "ready" }); log(ok ? "Ready beep" : "Ready (no beep: not in a voice channel)"); deck.state({ face: "listening" }); },
+      // A Stream Deck window (tap to talk, or Mark's note) closed with nothing said.
+      onExpire: (p) => { log(p.note ? "Note window closed (nothing said)" : "Tap to talk: nothing said"); deck.state({ face: "ready" }); },
       // The sentence is over. With "Hey Lore" in it, cut the clip now (instead of after a second of silence) and send
       // the local words with it, so Initia can act before the cloud transcript is back. "Processing." plays from here
       // too, when we've already heard it once (Initia then doesn't say it again).
       onFinal: (f) => {
+        // A spoken note after the Mark key: cut the clip here and send it as a note (Initia files the cloud transcript
+        // onto the mark, src/lorenotes), never as an order.
+        if (f.note) {
+          const c = EAR.clip;
+          const local = { text: f.text, endedAt: f.endedAt, at: Date.now(), note: note.id || "new" };
+          note.id = null;
+          log(`Spoken note heard (${local.note === "new" ? "no mark id" : "mark " + local.note})`);
+          if (c && !c.cut) { c.local = local; c.finish(); }
+          deck.state({ face: "ready" });
+          return;
+        }
         if (!f.wake) return;
+        if (!f.wakeOnly) deck.state({ face: "thinking" });
         const acked = !f.wakeOnly && !SELF_SPOKEN.test(f.text) && sayKind("heard");
         const c = EAR.clip;
-        if (c && !c.cut) { c.local = { text: f.text, endedAt: f.endedAt, at: Date.now(), acked }; c.finish(); }
+        if (c && !c.cut) { c.local = { text: f.text, endedAt: f.endedAt, at: Date.now(), acked, tap: !!f.tap }; c.finish(); }
         else toInitia({ t: "local", text: f.text, startedAt: f.startedAt, endedAt: f.endedAt }); // the clip already went
       },
     });
@@ -90,7 +129,11 @@ function connect() {
   ws.on("unexpected-response", (_req, res) => { log(`Initia refused the link (${res.statusCode})${res.statusCode === 401 ? ": pair Initia Bard again" : ""}`); });
 }
 const toInitia = (obj) => { try { if (S.ws?.readyState === WebSocket.OPEN) { S.ws.send(JSON.stringify(obj)); return true; } } catch {} return false; };
-function report() { toInitia({ t: "state", state: S.state, clips: S.clips, failed: S.failed, spooled: spooled().length, version: VERSION, music: music.status(), localEar: !!EAR }); }
+function report() {
+  toInitia({ t: "state", state: S.state, clips: S.clips, failed: S.failed, spooled: spooled().length, version: VERSION, music: music.status(), localEar: !!EAR });
+  deck.state({ rec: S.state === "ready" && !S.paused && !!S.want, paused: S.paused });
+}
+
 setInterval(report, 15_000);
 
 function onInitia(m) {
@@ -148,11 +191,12 @@ async function say(m) {
   if (m.cache && kind === "heard" && !(byKind.get(kind) || []).some((x) => x.id === m.id)) byKind.set(kind, [...(byKind.get(kind) || []), { id: m.id, frames }].slice(-6));
   if (m.interrupt) music.hush();
   const ok = music.say(frames, { id: m.id || null });
+  if (ok) deck.state({ face: "speaking" });
   log(ok ? `Lore says ${m.id || "something"} (${(frames.length / 50).toFixed(1)} s)` : "Lore can't speak: not in a voice channel");
   toInitia({ t: "said", id: m.id || null, ok, ms: frames.length * 20, ...(ok ? {} : { error: "Lore isn't in the voice channel" }) });
   report();
 }
-music.onSpoken = (id) => toInitia({ t: "spoken", id: id || null });
+music.onSpoken = (id) => { toInitia({ t: "spoken", id: id || null }); deck.state({ face: "ready" }); };
 
 /* ---------------- the voice channel ---------------- */
 function join_(m) {
@@ -245,7 +289,9 @@ function listen(conn, userId) {
 const clipUrl = (c) => `${BASE}/bard/ears/clip?${new URLSearchParams({ s: c.session, u: c.user, t: String(c.t), d: String(c.d) })}`;
 async function post(c) {
   // Heard locally (localear.mjs): the words, and how long after the end of the sentence this clip left.
-  const local = c.local ? { "X-Local-Text": encodeURIComponent(String(c.local.text).slice(0, 400)), "X-Local-End": String(c.local.endedAt || ""), "X-Local-Sent": String(Date.now()), ...(c.local.acked ? { "X-Local-Acked": "heard" } : {}) } : {};
+  // X-Local-Tap: the order came after a tap on the Stream Deck's Lore key, so the cloud transcript has no "Hey Lore"
+  // in it. X-Local-Note: a spoken note for that mark (or "new"), never an order.
+  const local = c.local ? { "X-Local-Text": encodeURIComponent(String(c.local.text).slice(0, 400)), "X-Local-End": String(c.local.endedAt || ""), "X-Local-Sent": String(Date.now()), ...(c.local.acked ? { "X-Local-Acked": "heard" } : {}), ...(c.local.tap ? { "X-Local-Tap": "1" } : {}), ...(c.local.note ? { "X-Local-Note": String(c.local.note) } : {}) } : {};
   const r = await fetch(clipUrl(c), { method: "POST", headers: { Authorization: `Bearer ${KEY}`, "Content-Type": "audio/ogg", "User-Agent": `InitiaLoreEars/${VERSION}`, ...local }, body: c.bytes });
   if (r.status === 400 || r.status === 404 || r.status === 413) { log(`Initia refused a clip (${r.status}); dropping it`); return true; }
   if (!r.ok) throw new Error(`Initia answered ${r.status}`);
