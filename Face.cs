@@ -1,0 +1,354 @@
+// Lore's face on the PC (Lore desktop app, workstream W5): what it does. FaceHost.cs has the windows.
+//
+// Off until the Director ticks "Lore's face (preview)" in the tray menu (face.json "on"). Then:
+//   - a 48 px face in the bottom-right corner (drag it anywhere), always on top of Codex, click-through around it,
+//     hidden from screen sharing. Its state is the Lore Local API state (Deck.cs DeckState); the page adds the pill.
+//   - Ctrl+Space anywhere: the quick bar (Ask, or Tab for a Note). Enter sends it and gives the keyboard back.
+//   - Ctrl+Alt+Z anywhere: undo Lore's last action (the same as the Stream Deck's undo key), answered on the face.
+//   - click the face: the chat window (the Director's one conversation with Lore, shared with Discord DMs).
+//   - right-click: everything else (talk, mark, switch the track, pre-flight, hide for 30 min, open Lore in Initia).
+//   - the T-15 pre-flight: Initia's checks plus this PC's (Pocket Bard, Codex, ears, keys, hotkeys), one-click fixes.
+//   - context: the page is told which app is in front ("codex" or "other"); advice only shows over Codex.
+//   - presence: a heartbeat to Initia every 30 s (POST /bard/lore/presence), so Initia's own pop-up and the Codex
+//     panel's chat can step aside (each behind its own Initia flag).
+// The face needs Lore's ears to tell it when Lore listens, speaks or hears the Director talking, so turning the face on
+// also starts the Local API for this run (without ticking "Stream Deck keys").
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+
+public class FacePrefs {
+  public bool on;
+  public int right = -1, bottom = -1;           // the face's bottom-right corner on screen, physical px (-1: default)
+  public int chatX = -1, chatY = -1, chatW = 0, chatH = 0;
+  public bool chatPinned;
+  public string pbExe, codexExe;                // remembered while they run, for the pre-flight's Fix buttons
+  public static string File { get { return Path.Combine(Setup.Home, "face.json"); } }
+  public static FacePrefs Load() {
+    try { if (System.IO.File.Exists(File)) return new JavaScriptSerializer().Deserialize<FacePrefs>(System.IO.File.ReadAllText(File)) ?? new FacePrefs(); } catch { }
+    return new FacePrefs();
+  }
+  public void Save() { try { Directory.CreateDirectory(Setup.Home); System.IO.File.WriteAllText(File, new JavaScriptSerializer().Serialize(this)); } catch { } }
+}
+
+partial class BardApp {
+  FacePrefs facePrefs;
+  readonly ToolStripMenuItem faceItem = new ToolStripMenuItem("Lore's face (preview)");
+  FaceWindow faceWin, quickWin, chatWin;
+  Hotkeys hotkeys; bool hkQuick, hkUndo;
+  readonly System.Windows.Forms.Timer faceTimer = new System.Windows.Forms.Timer { Interval = 400 };
+  readonly System.Windows.Forms.Timer dragTimer = new System.Windows.Forms.Timer { Interval = 10 };
+  string lastFaceState; DateTime lastPresence = DateTime.MinValue, lastTopmost = DateTime.MinValue, lastProcScan = DateTime.MinValue, hiddenUntil = DateTime.MinValue;
+  IntPtr lastForeign = IntPtr.Zero; string fgApp = "other"; bool codexRunning, faceStarting, startedDeckForFace;
+  Point dragOffset; bool dragging;
+  readonly Dictionary<uint, string> procNames = new Dictionary<uint, string>();
+  // From Lore's ears (Deck.cs OnEarsState): the Director is talking now, and the words heard so far.
+  internal bool? earsTalking; internal DateTime earsTalkingAt; internal string earsHeard;
+
+  void AddFaceMenu(ContextMenuStrip menu) {
+    facePrefs = FacePrefs.Load();
+    faceItem.Checked = facePrefs.on;
+    faceItem.ToolTipText = "Lore's floating face: Ctrl+Space to ask or note, Ctrl+Alt+Z to undo, click for chat.";
+    faceItem.Click += delegate {
+      facePrefs = FacePrefs.Load(); facePrefs.on = !facePrefs.on; facePrefs.Save();
+      faceItem.Checked = facePrefs.on;
+      if (facePrefs.on) StartFace(); else StopFace();
+    };
+    menu.Items.Add(faceItem);
+    faceTimer.Tick += delegate { FaceTick(); };
+    dragTimer.Tick += delegate { DragTick(); };
+  }
+
+  // ---- on and off ----
+  async void StartFace() {
+    if (faceWin != null || faceStarting || initia == null) return;
+    faceStarting = true;
+    try {
+      string why = WebView2Setup.Prepare();
+      if (why != null) { FaceProblem("Lore's face can't start: " + why + "."); return; }
+      await OpenFaceWindows();
+    } catch (Exception e) {
+      FaceProblem("Lore's face can't start: " + e.Message);
+      Reports.Add("face-start-failed", e);
+      CloseFaceWindows();
+    } finally { faceStarting = false; }
+  }
+  void FaceProblem(string text) { Log(text); tray.ShowBalloonTip(6000, "Lore's face", text, ToolTipIcon.Warning); }
+
+  // Everything that touches WebView2 types is in methods the JIT reaches only after WebView2Setup.Prepare.
+  [MethodImpl(MethodImplOptions.NoInlining)]
+  async Task OpenFaceWindows() {
+    string key = Setup.Unprotect(settings.deviceKey), profile = Path.Combine(Setup.Home, "face-profile");
+    faceWin = new FaceWindow(FaceKind.Face, settings.url, key, "face.html");
+    quickWin = new FaceWindow(FaceKind.Quick, settings.url, key, "quick.html");
+    chatWin = new FaceWindow(FaceKind.Chat, settings.url, key, "chat.html");
+    foreach (var w in new[] { faceWin, quickWin, chatWin }) w.Message += OnFaceMessage;
+    quickWin.Deactivate += delegate { if (quickWin.Visible) quickWin.Hide(); };
+    chatWin.TopMost = facePrefs.chatPinned;
+    await faceWin.Start(profile);
+    await quickWin.Start(profile);
+    await chatWin.Start(profile);
+    // The face: bottom-right of the main screen, or where the Director left it.
+    var anchor = FaceAnchor();
+    using (new DpiScope()) faceWin.Show();
+    faceWin.Place(new Rectangle(anchor.X - 56, anchor.Y - 56, 56, 56), true);
+    hotkeys = new Hotkeys();
+    RegisterFaceKeys();
+    if (!DeckOn) { StartDeck(); startedDeckForFace = DeckOn; }
+    lastFaceState = null; faceTimer.Start();
+    Log("Lore's face is on (hotkeys: Ctrl+Space " + (hkQuick ? "ok" : "taken") + ", Ctrl+Alt+Z " + (hkUndo ? "ok" : "taken") + ").");
+    if (!hkQuick || !hkUndo) tray.ShowBalloonTip(5000, "Lore's face", "Another app already uses " + (!hkQuick ? "Ctrl+Space" : "Ctrl+Alt+Z") + ". Right-click the face for the same things.", ToolTipIcon.Info);
+  }
+  void RegisterFaceKeys() {
+    if (hotkeys == null) return;
+    hotkeys.Clear();
+    hkQuick = hotkeys.Add(1, Native.MOD_CONTROL, Keys.Space, delegate { ToggleQuick("ask"); });
+    hkUndo = hotkeys.Add(2, Native.MOD_CONTROL | Native.MOD_ALT, Keys.Z, delegate { var _ = UndoFromFace(); });
+  }
+
+  void StopFace() {
+    faceTimer.Stop(); dragTimer.Stop(); dragging = false;
+    if (hotkeys != null) { hotkeys.Dispose(); hotkeys = null; }
+    CloseFaceWindows();
+    if (startedDeckForFace && !settings.localApi) StopDeck();
+    startedDeckForFace = false;
+    Log("Lore's face is off.");
+  }
+  [MethodImpl(MethodImplOptions.NoInlining)]
+  void CloseFaceWindows() {
+    foreach (var w in new[] { faceWin, quickWin, chatWin }) if (w != null) try { w.Quitting = true; w.Close(); w.Dispose(); } catch { }
+    faceWin = quickWin = chatWin = null;
+  }
+  bool FaceOn { get { return faceWin != null; } }
+
+  // ---- placement ----
+  Point FaceAnchor() {
+    var p = facePrefs;
+    if (p.right > 0 && p.bottom > 0) {
+      var wa = Native.WorkArea(new Point(p.right - 30, p.bottom - 30));
+      return new Point(Math.Max(wa.Left + 60, Math.Min(wa.Right, p.right)), Math.Max(wa.Top + 60, Math.Min(wa.Bottom, p.bottom)));
+    }
+    var w = Native.WorkArea(new Point(0, 0));
+    w = Native.WorkArea(new Point(Screen.PrimaryScreen.Bounds.Width / 2, Screen.PrimaryScreen.Bounds.Height / 2));
+    return new Point(w.Right - 16, w.Bottom - 16);
+  }
+  List<FaceShape> lastShapes = new List<FaceShape>(); // (FaceShape is plain: safe before WebView2 loads)
+  void ApplyFaceLayout(object rects) {
+    var list = new List<FaceShape>();
+    var arr = rects as System.Collections.IEnumerable; // JavaScriptSerializer gives an ArrayList or object[]
+    if (arr != null) foreach (var o in arr) {
+      var d = o as Dictionary<string, object>;
+      if (d == null) continue;
+      list.Add(new FaceShape { X = Num(d, "x"), Y = Num(d, "y"), W = Num(d, "w"), H = Num(d, "h"), R = Num(d, "r") });
+    }
+    lastShapes = list;
+    ReshapeFace();
+  }
+  void ReshapeFace() {
+    if (faceWin == null || dragging) return;
+    IntPtr rgn;
+    var b = faceWin.Shape(new List<FaceShape>(lastShapes), FaceAnchor(), out rgn);
+    faceWin.ApplyShape(b, rgn);
+  }
+  static float Num(Dictionary<string, object> d, string k) { object v; if (!d.TryGetValue(k, out v) || v == null) return 0; try { return Convert.ToSingle(v); } catch { return 0; } }
+
+  // Dragging the face: follow the mouse until the button comes up (the page saw the press; capture is the browser's).
+  void BeginDrag() {
+    if (faceWin == null) return;
+    var c = Native.Cursor(); var r = faceWin.ScreenRect();
+    dragOffset = new Point(r.Right - c.X, r.Bottom - c.Y);
+    dragging = true; dragTimer.Start();
+  }
+  void DragTick() {
+    if (faceWin == null) { dragTimer.Stop(); dragging = false; return; }
+    var c = Native.Cursor(); var r = faceWin.ScreenRect();
+    faceWin.Place(new Rectangle(c.X + dragOffset.X - r.Width, c.Y + dragOffset.Y - r.Height, r.Width, r.Height), false);
+    if ((Native.GetAsyncKeyState(0x01) & 0x8000) == 0) {
+      dragTimer.Stop(); dragging = false;
+      var e = faceWin.ScreenRect();
+      facePrefs.right = e.Right; facePrefs.bottom = e.Bottom; facePrefs.Save();
+      ReshapeFace(); RestoreFocus();
+    }
+  }
+
+  // ---- the quick bar, the chat ----
+  void ToggleQuick(string mode) {
+    if (quickWin == null) return;
+    if (quickWin.Visible) { HideQuick(true); return; }
+    RememberForeign();
+    float s = faceWin != null ? faceWin.DpiScale : 1f;
+    int w = (int)(560 * s), h = (int)(56 * s);
+    var a = FaceAnchor(); var wa = Native.WorkArea(new Point(a.X - 30, a.Y - 30));
+    int x = Math.Max(wa.Left + 8, a.X - w), y = a.Y - (int)(64 * s) - h;
+    if (y < wa.Top + 8) y = wa.Top + 8;
+    quickWin.Place(new Rectangle(x, y, w, h), true);
+    using (new DpiScope()) { quickWin.Show(); quickWin.Activate(); }
+    Native.SetForegroundWindow(quickWin.Handle);
+    quickWin.FocusPage();
+    quickWin.Post(Initia.D("t", "show", "mode", mode));
+  }
+  void HideQuick(bool giveBack) { if (quickWin != null && quickWin.Visible) quickWin.Hide(); if (giveBack) RestoreFocus(); }
+  void ShowChat() {
+    if (chatWin == null) return;
+    RememberForeign();
+    float s = faceWin != null ? faceWin.DpiScale : 1f;
+    var p = facePrefs; var a = FaceAnchor(); var wa = Native.WorkArea(new Point(a.X - 30, a.Y - 30));
+    Rectangle r;
+    if (p.chatW > 200 && p.chatH > 200 && wa.IntersectsWith(new Rectangle(p.chatX, p.chatY, p.chatW, p.chatH))) r = new Rectangle(p.chatX, p.chatY, p.chatW, p.chatH);
+    else { int w = (int)(420 * s), h = Math.Min((int)(640 * s), wa.Height - (int)(80 * s)); r = new Rectangle(Math.Max(wa.Left, a.X - w), Math.Max(wa.Top, a.Y - (int)(64 * s) - h), w, h); }
+    if (!chatWin.Visible) chatWin.Place(r, false);
+    using (new DpiScope()) { chatWin.Show(); chatWin.Activate(); }
+    chatWin.FocusPage();
+    chatWin.Post(Initia.D("t", "show"));
+  }
+  void HideChat() {
+    if (chatWin == null || !chatWin.Visible) return;
+    var r = chatWin.ScreenRect(); facePrefs.chatX = r.X; facePrefs.chatY = r.Y; facePrefs.chatW = r.Width; facePrefs.chatH = r.Height; facePrefs.Save();
+    chatWin.Hide(); RestoreFocus();
+  }
+  bool Ours(IntPtr h) {
+    foreach (var w in new[] { faceWin, quickWin, chatWin }) if (w != null && w.IsHandleCreated && w.Handle == h) return true;
+    return Native.ProcessOf(h) == (uint)Process.GetCurrentProcess().Id;
+  }
+  void RememberForeign() { var h = Native.GetForegroundWindow(); if (h != IntPtr.Zero && !Ours(h)) lastForeign = h; }
+  void RestoreFocus() { if (lastForeign != IntPtr.Zero && Native.IsWindow(lastForeign)) Native.SetForegroundWindow(lastForeign); }
+
+  // ---- messages from the pages ----
+  void OnFaceMessage(FaceWindow from, Dictionary<string, object> m) {
+    string t = Initia.S(m, "t");
+    switch (t) {
+      case "ready": lastFaceState = null; PushFace(true); break;
+      case "layout": if (from == faceWin) ApplyFaceLayout(m.ContainsKey("rects") ? m["rects"] : null); break;
+      case "open": if (Initia.S(m, "what") == "chat") { if (chatWin != null && chatWin.Visible && chatWin.ContainsFocus) HideChat(); else ShowChat(); } break;
+      case "drag": if (from == faceWin) BeginDrag(); break;
+      case "menu": ShowFaceMenu(); break;
+      case "refocus": RestoreFocus(); break;
+      case "cmd": { var id = Initia.S(m, "id"); var _ = FaceCmd(Initia.S(m, "cmd"), from, id); break; }
+      case "fix": RunFix(Initia.S(m, "fix")); break;
+      case "submit":
+        HideQuick(true);
+        if (faceWin != null) faceWin.Post(Initia.D("t", "submit", "mode", Initia.S(m, "mode") == "note" ? "note" : "ask", "text", Initia.S(m, "text")));
+        break;
+      case "close": if (from == quickWin) HideQuick(true); else if (from == chatWin) HideChat(); break;
+      case "pin": if (chatWin != null) { chatWin.TopMost = Equals(m.ContainsKey("on") ? m["on"] : null, true); facePrefs.chatPinned = chatWin.TopMost; facePrefs.Save(); } break;
+    }
+  }
+
+  async Task FaceCmd(string cmd, FaceWindow from, string id) {
+    Dictionary<string, object> r;
+    if ((cmd == "talk.tap" || cmd == "mark.tap") && !DeckOn) r = Fail("Lore's ears aren't connected yet.");
+    else if (cmd == "undo.last" || cmd == "talk.tap" || cmd == "mark.tap" || cmd == "pb.next" || cmd == "pb.prev" || cmd == "combat.toggle")
+      r = await DeckCommand(cmd, new Dictionary<string, object>(), new LocalApi.Client { name = "face" });
+    else r = Fail("Unknown command.");
+    r["t"] = "ack"; r["id"] = id;
+    if (from != null) from.Post(r);
+  }
+  async Task UndoFromFace() {
+    if (faceWin == null) return;
+    faceWin.Post(Initia.D("t", "toast", "text", "Undoing.", "tone", "info"));
+    Dictionary<string, object> r;
+    try { r = await DeckCommand("undo.last", new Dictionary<string, object>(), new LocalApi.Client { name = "face" }); }
+    catch (Exception e) { r = Fail(e.Message); }
+    bool ok = Equals(r.ContainsKey("ok") ? r["ok"] : null, true);
+    var res = r.ContainsKey("result") ? r["result"] as Dictionary<string, object> : null;
+    faceWin.Post(Initia.D("t", "toast", "text", ok ? (Initia.S(res, "answer") ?? "Undone.") : (Initia.S(r, "error") ?? "Nothing to undo."), "tone", ok ? "info" : "warn"));
+  }
+  void FaceMenuCmd(string cmd) { var _ = FaceCmd(cmd, faceWin, "menu"); }
+
+  void ShowFaceMenu() {
+    var menu = new ContextMenuStrip { ShowImageMargin = false, ShowCheckMargin = false };
+    menu.Items.Add("Open chat", null, delegate { ShowChat(); });
+    menu.Items.Add(new ToolStripMenuItem("Ask or note...", null, delegate { ToggleQuick("ask"); }) { ShortcutKeyDisplayString = hkQuick ? "Ctrl+Space" : null });
+    menu.Items.Add(new ToolStripMenuItem("Undo Lore's last action", null, delegate { var _ = UndoFromFace(); }) { ShortcutKeyDisplayString = hkUndo ? "Ctrl+Alt+Z" : null });
+    menu.Items.Add(new ToolStripSeparator());
+    menu.Items.Add("Talk to Lore (tap)", null, delegate { FaceMenuCmd("talk.tap"); });
+    menu.Items.Add("Mark this moment", null, delegate { FaceMenuCmd("mark.tap"); });
+    menu.Items.Add("Switch up the track", null, delegate { FaceMenuCmd("pb.next"); });
+    menu.Items.Add("Pre-flight check", null, delegate { if (faceWin != null) faceWin.Post(Initia.D("t", "preflight")); });
+    menu.Items.Add(new ToolStripSeparator());
+    menu.Items.Add("Hide for 30 minutes", null, delegate { hiddenUntil = DateTime.Now.AddMinutes(30); if (faceWin != null) faceWin.Hide(); });
+    menu.Items.Add("Open Lore in Initia", null, delegate { RunFix("open:lore"); });
+    menu.Items.Add("Turn off Lore's face", null, delegate { facePrefs.on = false; facePrefs.Save(); faceItem.Checked = false; StopFace(); });
+    menu.Closed += delegate { RestoreFocus(); var t = new System.Windows.Forms.Timer { Interval = 5000 }; t.Tick += delegate { t.Stop(); t.Dispose(); menu.Dispose(); }; t.Start(); };
+    menu.Show(Cursor.Position);
+  }
+
+  // The pre-flight's Fix buttons.
+  void RunFix(string fix) {
+    Log("Lore's face: fix " + fix);
+    try {
+      switch (fix) {
+        case "launch:pb": { string exe = facePrefs.pbExe; if (exe != null && File.Exists(exe)) Process.Start(exe); else FaceProblem("Start Pocket Bard yourself this once; Lore remembers where it is after that."); break; }
+        case "launch:codex": {
+          string exe = facePrefs.codexExe;
+          if (exe != null && File.Exists(exe)) Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = Path.GetDirectoryName(exe) });
+          else Process.Start("steam://open/games");
+          break;
+        }
+        case "api.on": settings = Setup.Load(); settings.localApi = true; Setup.Save(settings); deckItem.Checked = true; StartDeck(); break;
+        case "ears.restart": { var _ = Ears.Ensure(settings.url, Setup.Unprotect(settings.deviceKey)); break; }
+        case "hotkeys.retry": RegisterFaceKeys(); break;
+        case "open:lore-desktop": Process.Start(settings.url.TrimEnd('/') + "/#/lore/memory"); break;
+        case "open:lore": Process.Start(settings.url.TrimEnd('/') + "/#/lore"); break;
+      }
+    } catch (Exception e) { Log("Fix " + fix + " failed: " + e.Message); }
+    lastFaceState = null;
+  }
+
+  // ---- every 400 ms: what's in front, the face's state, presence, staying on top ----
+  void FaceTick() {
+    if (faceWin == null) return;
+    var fg = Native.GetForegroundWindow();
+    if (fg != IntPtr.Zero && !Ours(fg)) { lastForeign = fg; fgApp = AppOf(fg); }
+    if (!faceWin.Visible && DateTime.Now >= hiddenUntil && !dragging) { using (new DpiScope()) faceWin.Show(); ReshapeFace(); }
+    if ((DateTime.Now - lastProcScan).TotalSeconds >= 5) { lastProcScan = DateTime.Now; ScanProcesses(); }
+    if ((DateTime.Now - lastTopmost).TotalSeconds >= 3) { lastTopmost = DateTime.Now; faceWin.KeepOnTop(); }
+    PushFace(false);
+    if ((DateTime.Now - lastPresence).TotalSeconds >= 30) { lastPresence = DateTime.Now; var _ = Presence(); }
+  }
+  string AppOf(IntPtr h) {
+    uint pid = Native.ProcessOf(h); string name;
+    if (!procNames.TryGetValue(pid, out name)) {
+      try { name = Process.GetProcessById((int)pid).ProcessName; } catch { name = ""; }
+      if (procNames.Count > 200) procNames.Clear();
+      procNames[pid] = name;
+    }
+    return IsCodex(name) ? "codex" : "other";
+  }
+  static bool IsCodex(string processName) { return string.Equals(processName, "Codex", StringComparison.OrdinalIgnoreCase) || string.Equals(processName, "DrawSteelCodex", StringComparison.OrdinalIgnoreCase); }
+  void ScanProcesses() {
+    bool codex = false;
+    foreach (var n in new[] { "Codex", "DrawSteelCodex" }) foreach (var p in Process.GetProcessesByName(n)) {
+      codex = true;
+      try { string f = p.MainModule.FileName; if (f != facePrefs.codexExe) { facePrefs.codexExe = f; facePrefs.Save(); } } catch { }
+    }
+    codexRunning = codex;
+    foreach (var p in Process.GetProcessesByName("Pocket Bard")) { try { string f = p.MainModule.FileName; if (f != facePrefs.pbExe) { facePrefs.pbExe = f; facePrefs.Save(); } } catch { } }
+  }
+  bool Talking { get { return earsTalking == true && (DateTime.Now - earsTalkingAt).TotalSeconds < 30; } }
+
+  void PushFace(bool force) {
+    if (faceWin == null) return;
+    var s = DeckState();
+    var lore = s["lore"] as Dictionary<string, object>;
+    if (lore != null) { lore["talking"] = Talking; lore["heard"] = EarsFace() == "listening" ? earsHeard : null; }
+    s["fg"] = fgApp;
+    s["pinned"] = chatWin != null && chatWin.TopMost;
+    s["local"] = Initia.D("pb", now != null && now.running, "codex", codexRunning, "ears", Ears.Running, "api", DeckOn, "hotkeys", hkQuick && hkUndo);
+    var json = new JavaScriptSerializer().Serialize(s);
+    if (!force && json == lastFaceState) return;
+    lastFaceState = json;
+    foreach (var w in new[] { faceWin, chatWin }) if (w != null) w.Post(s);
+  }
+  async Task Presence() {
+    if (initia == null) return;
+    try { await initia.Presence(Initia.D("app", "lore-desktop", "version", Initia.Version, "face", Face())); } catch { }
+  }
+}

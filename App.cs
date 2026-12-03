@@ -70,6 +70,7 @@ partial class BardApp : ApplicationContext {
     updateItem.Click += async delegate { await CheckUpdate(true); if (initia != null) await Ears.Ensure(settings.url, Setup.Unprotect(settings.deviceKey)); };
     menu.Items.Add(updateItem);
     AddDeckMenu(menu);
+    AddFaceMenu(menu);
     menu.Items.Add("Open log", null, delegate { try { Process.Start("notepad.exe", "\"" + Setup.LogFile + "\""); } catch { } });
     menu.Items.Add(new ToolStripSeparator());
     // Lore's music: which recording device (the virtual cable Pocket Bard plays into) Lore streams to the voice channel.
@@ -79,7 +80,7 @@ partial class BardApp : ApplicationContext {
     menu.Items.Add(musicItem);
     menu.Items.Add("Open Lore's ears log (table recording)", null, delegate { try { Process.Start("notepad.exe", "\"" + Ears.LogFile + "\""); } catch { } });
     menu.Items.Add(new ToolStripSeparator());
-    menu.Items.Add("Quit", null, delegate { tray.Visible = false; timer.Stop(); StopDeck(); Ears.Stop(); ExitThread(); });
+    menu.Items.Add("Quit", null, delegate { tray.Visible = false; timer.Stop(); if (FaceOn) StopFace(); StopDeck(); Ears.Stop(); ExitThread(); });
     tray.ContextMenuStrip = menu;
     tray.DoubleClick += delegate { OpenSetup(); };
     SetIcon("grey", "Initia Bard: starting");
@@ -125,6 +126,7 @@ partial class BardApp : ApplicationContext {
     // Lore at the table: the voice recorder runs whenever Initia Bard does (Ears.cs). It idles until a game starts.
     var _ears = Ears.Ensure(settings.url, Setup.Unprotect(settings.deviceKey));
     if (settings.localApi) StartDeck();
+    if (facePrefs != null && facePrefs.on) StartFace(); // Lore's face (Face.cs), off until ticked
   }
 
   void OpenSetup() {

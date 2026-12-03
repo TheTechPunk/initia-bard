@@ -53,6 +53,25 @@ over it for the reason), and grey when it isn't set up. Right-click it for:
 - Open log
 - Quit
 
+## Lore's face (preview, off by default)
+
+Right-click the tray icon › **Lore's face (preview)**. A 48 px Lore face appears in the bottom-right corner, on top of
+everything (Codex must be *borderless windowed*, not exclusive fullscreen), hidden from screen sharing, and
+click-through everywhere except the face and whatever it is showing.
+
+- **Ctrl+Space** anywhere: the quick bar. Type and press Enter to ask Lore; **Tab** switches to Note, which goes into
+  tonight's session notes with its time. Esc closes it. Either way Codex gets the keyboard back.
+- **Ctrl+Alt+Z** anywhere: undo Lore's last action (needs Initia › Lore › Memory › Lore desktop › Undo).
+- **Click** the face: the chat window, the same conversation as your Discord DMs with Lore. **Drag** it to move it.
+- **Right-click**: talk (tap), mark this moment, switch up the track, pre-flight check, hide for 30 minutes, open Lore.
+- The face shows Lore ready, listening, thinking, speaking, in trouble, muted, or the red crosshair in combat. Answers
+  to "Hey Lore" and hero commands appear next to it; combat advice only while Codex is in front; nothing pops up
+  while you're talking. 15 minutes before a game it runs a pre-flight check with one-click fixes.
+
+The pages come from Initia (`/bard/desktop/`), so most changes don't need a new Initia Bard. It uses the WebView2
+runtime that ships with Windows 10 and 11. Turning the face on also starts the local API for that run, because
+Lore's ears tell the face what he's doing through it.
+
 ## Portraits from Lore
 
 When the Director presses **Save** on a portrait draft in Initia's Lore chat, Initia Bard picks it up on its next check

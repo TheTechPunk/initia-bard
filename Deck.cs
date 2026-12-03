@@ -80,7 +80,7 @@ partial class BardApp {
     var c = Combat();
     bool rec = earsRec ?? ServerFlag("rec");
     return Initia.D("t", "state",
-      "lore", Initia.D("face", Face(), "rec", rec),
+      "lore", Initia.D("face", Face(), "rec", rec, "talking", earsTalking == true && (DateTime.Now - earsTalkingAt).TotalSeconds < 30),
       "pb", Initia.D("scene", now != null && now.running ? now.scene : null, "state", now != null && now.running && now.state != null ? now.state.ToLowerInvariant() : "off", "status", PbStatus()),
       "combat", Initia.D("active", CombatActive, "round", c != null && c.ContainsKey("round") ? c["round"] : null, "malice", c != null && c.ContainsKey("malice") ? c["malice"] : null),
       "marks", Initia.D("count", marksCount + PendingMarks().Count),
@@ -107,6 +107,9 @@ partial class BardApp {
     if (f != null) { earsFace = f == "ready" ? null : f; earsFaceAt = DateTime.Now; }
     if (m.ContainsKey("rec")) earsRec = Equals(m["rec"], true);
     if (m.ContainsKey("paused")) earsPaused = Equals(m["paused"], true);
+    // For Lore's face (Face.cs): the Director is talking (remarks wait), and what the ears have heard so far.
+    if (m.ContainsKey("talking")) { earsTalking = Equals(m["talking"], true); earsTalkingAt = DateTime.Now; }
+    if (m.ContainsKey("heard")) earsHeard = Initia.S(m, "heard");
     PushDeck();
   }
 
