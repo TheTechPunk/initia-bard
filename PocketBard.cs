@@ -125,15 +125,39 @@ public static class PocketBard {
     throw new Exception("Pocket Bard did not respond to the Back button after 3 tries (" + diag + ")");
   }
 
-  // The library list is windowed: a tile below the fold isn't in the tree. Tick one filter chip at a time until
-  // the tile shows, then click it with that chip still on and untick the chip afterwards (the caller does).
-  static string RevealTile(string scene, long hwnd) {
+  // The library list is windowed: a tile below the fold isn't in the tree. Tick filter chips until the tile shows,
+  // then click it with them still on and untick them afterwards (the caller does). The scene's own tags from the
+  // last library scan go first, rarest first, so one or two chips narrow the list to a handful; then every chip.
+  static List<string> RevealTile(string scene, long hwnd) {
+    var on = new List<string>();
+    foreach (var tag in SceneTags(scene)) {
+      if (Key("check box|" + tag) == null) continue;
+      try { ToggleChip(tag, hwnd); on.Add(tag); } catch { continue; }
+      if (Tiles().Any(t => t.Name == scene)) return on;
+      if (on.Count >= 2) break;
+    }
+    foreach (var c in on.ToList()) { try { ToggleChip(c, hwnd); } catch { } on.Remove(c); }
     foreach (var chip in Chips()) {
       try { ToggleChip(chip, hwnd); } catch { continue; }
-      if (Tiles().Any(t => t.Name == scene)) return chip;
+      if (Tiles().Any(t => t.Name == scene)) return new List<string> { chip };
       ToggleChip(chip, hwnd);
     }
     return null;
+  }
+  // The scene's Pocket Bard tags from pb-catalog.json (Re-scan), rarest across the library first.
+  static List<string> SceneTags(string scene) {
+    try {
+      var file = System.IO.Path.Combine(Setup.Home, "pb-catalog.json");
+      if (!System.IO.File.Exists(file)) return new List<string>();
+      var c = new System.Web.Script.Serialization.JavaScriptSerializer { MaxJsonLength = 16 * 1024 * 1024 }.Deserialize<Dictionary<string, object>>(System.IO.File.ReadAllText(file));
+      var scenes = (c["scenes"] as System.Collections.ArrayList ?? new System.Collections.ArrayList()).OfType<Dictionary<string, object>>().ToList();
+      Func<Dictionary<string, object>, List<string>> tagsOf = d => d.ContainsKey("tags") && d["tags"] is System.Collections.ArrayList ? ((System.Collections.ArrayList)d["tags"]).OfType<string>().ToList() : new List<string>();
+      var me = scenes.FirstOrDefault(d => Convert.ToString(d.ContainsKey("name") ? d["name"] : null) == scene);
+      if (me == null) return new List<string>();
+      var count = new Dictionary<string, int>();
+      foreach (var d in scenes) foreach (var t in tagsOf(d)) count[t] = (count.ContainsKey(t) ? count[t] : 0) + 1;
+      return tagsOf(me).OrderBy(t => count.ContainsKey(t) ? count[t] : 0).ToList();
+    } catch { return new List<string>(); }
   }
 
   // Switch scene and/or music state, and optionally the scene's Variation and its ambience levels.
@@ -152,17 +176,18 @@ public static class PocketBard {
       if (lib != null && !lib.States.Contains("selected")) Press(lib, "the Library tab", hwnd, () => Tiles().Count > 0);
       var tab = Key("page tab|Scenes");
       if (tab != null && !tab.States.Contains("selected") && !Tiles().Any(t => t.Name == scene)) Press(tab, "the Scenes tab", hwnd, () => Tiles().Count > 0);
+      ClearChips(hwnd);
       var tile = Tiles().FirstOrDefault(t => t.Name == scene);
-      string chip = tile == null ? RevealTile(scene, hwnd) : null;
-      if (chip != null) tile = Tiles().FirstOrDefault(t => t.Name == scene);
+      var chips = tile == null ? RevealTile(scene, hwnd) : null;
+      if (chips != null) tile = Tiles().FirstOrDefault(t => t.Name == scene);
       if (tile == null) throw new Exception("Scene '" + scene + "' isn't in Pocket Bard's library. Download it in Pocket Bard first.");
       Press(tile, "the '" + scene + "' tile", hwnd, () => { var b = NowPlayingBar(); return (b != null && b.Name == scene) || (SceneView() && SceneTitle() == scene); });
-      if (chip != null && !SceneView()) ToggleChip(chip, hwnd);
+      if (chips != null && !SceneView()) ClearChips(hwnd);
       if (!SceneView()) Press(NowPlayingBar(), "the now-playing bar", hwnd, () => SceneView() && SceneTitle() == scene);
-      if (chip != null) {
-        // The chip is still on in the library behind the scene page: go back, untick it, and come back.
+      if (ChipsOn.Count > 0) {
+        // The chips are still on in the library behind the scene page: go back, untick them, and come back.
         Back(hwnd);
-        var c = Key("check box|" + chip); if (c != null) ToggleChip(chip, hwnd);
+        ClearChips(hwnd);
         Press(NowPlayingBar(), "the now-playing bar", hwnd, () => SceneView() && SceneTitle() == scene);
       }
     }
@@ -251,7 +276,17 @@ public static class PocketBard {
     var c = Key("check box|" + chip);
     if (c == null) throw new Exception("the " + chip + " filter is not on screen");
     if (!PbBridge.Click(c.Index)) throw new Exception("Pocket Bard refused the click on the " + chip + " filter");
+    if (!ChipsOn.Remove(chip)) ChipsOn.Add(chip);
     PbBridge.Pump(1200); Walk(hwnd);
+  }
+  // Filter chips Initia Bard has ticked and not yet unticked (chips show no checked state, so it keeps count).
+  // A switch that failed halfway can leave one on, and chips AND together, so the next switch would find the
+  // library filtered down and miss its scene (Night Sky failed, then Dark Streets "wasn't in the library", 3 Dec 2026).
+  static readonly HashSet<string> ChipsOn = new HashSet<string>();
+  static void ClearChips(long hwnd) {
+    foreach (var chip in ChipsOn.ToList()) {
+      try { if (Key("check box|" + chip) != null) ToggleChip(chip, hwnd); else ChipsOn.Remove(chip); } catch { ChipsOn.Remove(chip); }
+    }
   }
   static List<PbItem> ReadTab(string tabName, long hwnd, List<string> tagsOut) {
     bool scenesTab = tabName == "Scenes";
