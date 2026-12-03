@@ -70,6 +70,7 @@ partial class BardApp : ApplicationContext {
     updateItem.Click += async delegate { await CheckUpdate(true); if (initia != null) await Ears.Ensure(settings.url, Setup.Unprotect(settings.deviceKey)); };
     menu.Items.Add(updateItem);
     AddDeckMenu(menu);
+    AddMicMenu(menu);
     menu.Items.Add("Open log", null, delegate { try { Process.Start("notepad.exe", "\"" + Setup.LogFile + "\""); } catch { } });
     menu.Items.Add(new ToolStripSeparator());
     // Lore's music: which recording device (the virtual cable Pocket Bard plays into) Lore streams to the voice channel.

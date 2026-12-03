@@ -5,3 +5,4 @@ version.json
 node_modules/
 ears/InitiaBard/
 ears/model
+ears/kws-model
