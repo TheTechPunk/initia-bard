@@ -18,6 +18,6 @@ if errorlevel 1 exit /b 1
   /resource:wv2\Microsoft.Web.WebView2.Core.dll,wv2.Microsoft.Web.WebView2.Core.dll /resource:wv2\Microsoft.Web.WebView2.WinForms.dll,wv2.Microsoft.Web.WebView2.WinForms.dll /resource:wv2\WebView2Loader.dll,wv2.WebView2Loader.dll ^
   /r:wv2\Microsoft.Web.WebView2.Core.dll /r:wv2\Microsoft.Web.WebView2.WinForms.dll ^
   /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:System.Security.dll /r:System.Core.dll /r:System.Net.Http.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll ^
-  App.cs Initia.cs PocketBard.cs PbBridge.cs Setup.cs Updater.cs Reports.cs CodexMod.cs Ears.cs Audio.cs LocalApi.cs Deck.cs Mic.cs Face.cs FaceHost.cs Install.cs Config.cs Brand.cs ConfigTransfer.cs Diag.cs FaceGlyph.cs Splash.cs Supervisor.cs Supervise.cs Welcome.cs BuildInfo.cs
+  App.cs Initia.cs PocketBard.cs PbBridge.cs Setup.cs Updater.cs Reports.cs CodexMod.cs Ears.cs Audio.cs LocalApi.cs Deck.cs Mic.cs Face.cs FaceHost.cs Install.cs Config.cs Brand.cs ConfigTransfer.cs Diag.cs FaceGlyph.cs Splash.cs Supervisor.cs Supervise.cs Welcome.cs Push.cs BuildInfo.cs
 if errorlevel 1 exit /b 1
 echo Built %~dp0InitiaBard.exe (build %BARD_BUILD%)

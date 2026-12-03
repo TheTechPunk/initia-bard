@@ -124,6 +124,7 @@ application to cut every computer off at once.
 | File | What it does |
 | --- | --- |
 | `App.cs` | Tray icon, the cue loop (every 2 s) and the Setup window |
+| `Push.cs` | The push link: a WebSocket to Initia's `/bard/push` that runs the cue loop the moment a cue is queued (the 2 s loop stays as the fallback) |
 | `PocketBard.cs` | Reading and switching Pocket Bard; the library catalog |
 | `PbBridge.cs` | Java Access Bridge calls (click actions only) |
 | `Initia.cs` | `/bard/*` calls with this computer's key |
