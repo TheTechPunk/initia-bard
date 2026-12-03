@@ -59,7 +59,9 @@ partial class BardApp {
   string EarsFace() {
     if (earsFace == null || api == null || !api.EarsConnected) return null;
     double s = (DateTime.Now - earsFaceAt).TotalSeconds;
-    if (earsFace == "listening" && s < 10 || earsFace == "thinking" && s < 30 || earsFace == "speaking" && s < 90) return earsFace;
+    // Listening holds while the Director is still talking (a long order), up to 45 s.
+    bool talkingNow = earsTalking == true && (DateTime.Now - earsTalkingAt).TotalSeconds < 30;
+    if (earsFace == "listening" && (s < 10 || talkingNow && s < 45) || earsFace == "thinking" && s < 30 || earsFace == "speaking" && s < 90) return earsFace;
     return null;
   }
   public string Face() {
