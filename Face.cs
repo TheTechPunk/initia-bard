@@ -209,7 +209,8 @@ partial class BardApp {
     quickWin.Post(Initia.D("t", "show", "mode", mode));
   }
   void HideQuick(bool giveBack) { if (quickWin != null && quickWin.Visible) quickWin.Hide(); if (giveBack) RestoreFocus(); }
-  void ShowChat() {
+  // view: "activity" opens the chat window on Lore's Activity dashboard (the same feed as Initia's Lore › Activity).
+  void ShowChat(string view = null) {
     if (chatWin == null) return;
     RememberForeign();
     float s = faceWin != null ? faceWin.DpiScale : 1f;
@@ -220,7 +221,8 @@ partial class BardApp {
     if (!chatWin.Visible) chatWin.Place(r, false);
     using (new DpiScope()) { chatWin.Show(); chatWin.Activate(); }
     chatWin.FocusPage();
-    chatWin.Post(Initia.D("t", "show"));
+    var m = Initia.D("t", "show"); if (view != null) m["view"] = view;
+    chatWin.Post(m);
   }
   void HideChat() {
     if (chatWin == null || !chatWin.Visible) return;
@@ -279,6 +281,7 @@ partial class BardApp {
   void ShowFaceMenu() {
     var menu = new ContextMenuStrip { ShowImageMargin = false, ShowCheckMargin = false };
     menu.Items.Add("Open chat", null, delegate { ShowChat(); });
+    menu.Items.Add("Lore's activity", null, delegate { ShowChat("activity"); });
     menu.Items.Add(new ToolStripMenuItem("Ask or note...", null, delegate { ToggleQuick("ask"); }) { ShortcutKeyDisplayString = hkQuick ? "Ctrl+Space" : null });
     menu.Items.Add(new ToolStripMenuItem("Undo Lore's last action", null, delegate { var _ = UndoFromFace(); }) { ShortcutKeyDisplayString = hkUndo ? "Ctrl+Alt+Z" : null });
     menu.Items.Add(new ToolStripSeparator());
@@ -311,6 +314,7 @@ partial class BardApp {
         case "hotkeys.retry": RegisterFaceKeys(); break;
         case "open:lore-desktop": Process.Start(settings.url.TrimEnd('/') + "/#/lore/memory"); break;
         case "open:lore": Process.Start(settings.url.TrimEnd('/') + "/#/lore"); break;
+        case "open:lore-activity": Process.Start(settings.url.TrimEnd('/') + "/#/lore/activity"); break;
       }
     } catch (Exception e) { Log("Fix " + fix + " failed: " + e.Message); }
     lastFaceState = null;
