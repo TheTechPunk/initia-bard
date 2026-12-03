@@ -380,7 +380,7 @@ static class FaceDemo {
       log.Add("placed " + b + " at scale " + f.DpiScale);
     };
     // Two corner shots: as screen sharing sees it (the face must be missing), then with capture allowed (it must show).
-    int cw = Math.Min(560, wa.Width), ch = Math.Min(160, wa.Height);
+    int cw = Math.Min(320, wa.Width), ch = Math.Min(96, wa.Height);
     Action<string> grab = (file) => {
       using (var bmp = new Bitmap(cw, ch)) {
         using (var g = Graphics.FromImage(bmp)) g.CopyFromScreen(wa.Right - cw, wa.Bottom - ch, 0, 0, bmp.Size);
