@@ -134,6 +134,24 @@ sends each burst of speech to Initia as a short clip. Only people who opted in (
 - Its log: tray menu › **Open Lore's ears log**.
 - Source: [`ears/`](ears) (Node, `@discordjs/voice` with Discord's end-to-end voice encryption).
 
+### Lore hears your own mic (local listening, ears 1.7.0, off by default)
+
+Tray menu › **Lore's mic (local listening)** › **Lore hears my mic**. While Lore records a session, Initia Bard records
+the Director's PC mic ([`Mic.cs`](Mic.cs), plain waveIn, 48 kHz mono) into a private named pipe (only this Windows
+user can open it) and the ears ([`ears/mic.mjs`](ears/mic.mjs)) hear "Hey Lore" there instead of on the Discord track:
+
+- A tiny offline keyword spotter (sherpa-onnx KWS, ~5 MB, no key) listens for "Hey Lore" on every word, next to the
+  same streaming recognizer as before. Tonight's campaign names come from Initia as hotwords for that recognizer.
+- "Hey Lore" and the Stream Deck Lore key work with Discord muted. Plain table talk is put on the record only when
+  Discord also heard you (mute and push-to-talk still mean off the record), unless **Record me even while Discord has
+  me muted** is ticked.
+- **Ready beep in my headset only** plays the "I'm listening" chirp on the chosen **Headset**, not in the channel.
+  Lore's spoken lines ("Processing.", answers) still go to the voice channel.
+- **Keep a copy of my track on this PC** (on by default once the mic is on): every clip that goes to Initia is also
+  saved in `%LOCALAPPDATA%\InitiaBard\ears-data\mic-backup\<session>\`, kept 30 days.
+- If the mic stops (unplugged, Windows' mic privacy switch, Initia Bard restarting), the ears go back to the Discord
+  track by themselves within a couple of seconds.
+
 ### Lore's music in the voice channel
 
 Lore can play Pocket Bard into the voice channel himself, so no Kenku FM or second bot. Point Pocket Bard's output at

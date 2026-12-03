@@ -29,6 +29,7 @@ When on, Initia Bard writes `%LOCALAPPDATA%\InitiaBard\local-api.json`:
 | `{"t":"hello","client":"streamdeck","v":1}` | Optional. Names the client in Bard's log. `client` is `streamdeck`, `ears`, `face` or anything short. |
 | `{"t":"cmd","id":"k1","cmd":"pb.next"}` | Run a command (table below). `id` is any short string; the `ack` echoes it. |
 | `{"t":"ears","face":"listening","rec":true}` | Lore's ears only: what Lore is doing right now (see `lore.face`). Either field may be left out. |
+| `{"t":"ears","talking":true}` | Lore's ears only: the Director started (`true`) or stopped (`false`, after 300 ms of quiet) talking, on whichever track Lore hears them (local mic or Discord). For the face, which holds its remarks while they talk. |
 | `{"t":"ping"}` | Bard answers `{"t":"pong"}`. |
 
 ### Bard to client
@@ -72,7 +73,7 @@ Clients must ignore fields they don't know; later versions only add fields.
 
 | `cmd` | What it does |
 |---|---|
-| `talk.tap` | Tap to talk. Lore's ears play the ready beep and treat the Director's next sentence (within 8 s) as a "Hey Lore" order. A second tap while listening cancels. Until the local mic lands (W4) this uses the Director's Discord track, so their Discord mic must be on. |
+| `talk.tap` | Tap to talk. Lore's ears play the ready beep and treat the Director's next sentence (within 8 s) as a "Hey Lore" order. A second tap while listening cancels. With "Lore hears my mic" ticked in Initia Bard's tray (W4, `Mic.cs`, `ears/mic.mjs`) the order is heard on the PC's own mic, so it works with Discord muted; otherwise it uses the Director's Discord track, so their Discord mic must be on. |
 | `pb.next` | Switch up the track, silently: another approved scene for the music state that's on (the same pick as "Hey Lore, switch up the track"), with no spoken line and no chat message. |
 | `pb.prev` | Back to the scene that played before this one. |
 | `combat.toggle` | Not in a fight: Combat music. In a fight: Victory music (Explore follows on its own, as when Codex ends a fight). It does not start or end initiative in Codex itself. |

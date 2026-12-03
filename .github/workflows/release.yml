@@ -33,11 +33,20 @@ jobs:
           tar xjf model.tar.bz2 && rm model.tar.bz2
           mkdir -p model/test_wavs
           cp $M/*.int8.onnx $M/tokens.txt model/ && cp $M/test_wavs/0.wav model/test_wavs/
+          # Campaign names as hotwords on the local mic (mic.mjs) need the model's word-piece list as bpe.vocab.
+          python -m pip install --quiet sentencepiece
+          python -c "import sentencepiece as s,sys; sp=s.SentencePieceProcessor(model_file=sys.argv[1]); open(sys.argv[2],'w',encoding='utf-8').write(''.join(f'{sp.id_to_piece(i)}\t{sp.get_score(i)}\n' for i in range(sp.vocab_size())))" "$M/bpe.model" model/bpe.vocab
           rm -rf "$M"
-          node --test ogg.test.mjs music.test.mjs speech.test.mjs localear.test.mjs deck.test.mjs
+          # "Hey Lore" on the local mic (mic.mjs): a tiny offline keyword spotter (~5 MB int8). kws/keywords.txt is in git.
+          K=sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01
+          curl -sSfL -o kws.tar.bz2 "https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/$K.tar.bz2"
+          tar xjf kws.tar.bz2 && rm kws.tar.bz2
+          mkdir -p kws-model && cp $K/*.int8.onnx $K/tokens.txt kws-model/
+          rm -rf "$K"
+          node --test ogg.test.mjs music.test.mjs speech.test.mjs localear.test.mjs deck.test.mjs mic.test.mjs
           rm -rf model/test_wavs
           cp "$(command -v node)" node.exe
-          rm -f ogg.test.mjs music.test.mjs speech.test.mjs localear.test.mjs deck.test.mjs
+          rm -f ogg.test.mjs music.test.mjs speech.test.mjs localear.test.mjs deck.test.mjs mic.test.mjs
           cd ..
           powershell -NoProfile -Command "Compress-Archive -Path ears\* -DestinationPath LoreEars.zip -Force"
       # Lore's Stream Deck keys (streamdeck/, LOCAL_API.md): the plugin the Director double-clicks to install.
