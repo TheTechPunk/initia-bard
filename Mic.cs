@@ -241,7 +241,104 @@ public static class Mic {
     }) { IsBackground = true, Name = "Lore says" };
     t.Start();
   }
-  public static void Hush() { var h = playing; if (h != IntPtr.Zero) try { waveOutReset(h); } catch { } }
+  public static void Hush() { StopStream(); var h = playing; if (h != IntPtr.Zero) try { waveOutReset(h); } catch { } }
+
+  /* ---------------- Lore's voice at the desk, streamed (ears 1.11.0) ---------------- */
+  // A Hey Lore answer is said while Initia writes it: the ears pass the audio in pieces ("@bard {"pcm":...}", Ears.cs)
+  // and they're queued on one waveOut, back to back, so he starts at the first sentence instead of after the whole
+  // answer. A newer line or "hush" stops it. Waits its turn behind a line already playing ("Processing.").
+  static readonly object streamLock = new object();
+  static PcmStream curStream;
+  public static void StreamPcm(long n, string what, int rate, int ch) {
+    lock (streamLock) {
+      if (what == "start") { if (curStream != null) curStream.Stop(); curStream = new PcmStream(n, rate > 0 ? rate : 24000, ch == 2 ? 2 : 1); return; }
+      var st = curStream;
+      if (st == null || st.N != n) return;
+      if (what == "end") { st.End(); return; }
+      byte[] b;
+      try { b = Convert.FromBase64String(what); } catch { return; }
+      st.Add(b);
+    }
+  }
+  static void StopStream() { lock (streamLock) { if (curStream != null) curStream.Stop(); } }
+
+  sealed class PcmStream {
+    public readonly long N;
+    readonly int rate, ch;
+    readonly Queue<byte[]> q = new Queue<byte[]>();
+    readonly object k = new object();
+    volatile bool stopped;
+    bool ended;
+    IntPtr h = IntPtr.Zero;
+    public PcmStream(long n, int rate, int ch) {
+      N = n; this.rate = rate; this.ch = ch;
+      var t = new Thread(Run) { IsBackground = true, Name = "Lore says (streamed)" };
+      t.Start();
+    }
+    public void Add(byte[] b) { lock (k) { q.Enqueue(b); Monitor.PulseAll(k); } }
+    public void End() { lock (k) { ended = true; Monitor.PulseAll(k); } }
+    public void Stop() {
+      lock (k) { stopped = true; Monitor.PulseAll(k); }
+      var x = h; if (x != IntPtr.Zero) try { waveOutReset(x); } catch { }
+    }
+    void Run() {
+      var hdrs = new List<IntPtr>(); var datas = new List<IntPtr>();
+      long queuedBytes = 0;
+      try {
+        lock (sayLock) {
+          if (stopped) return;
+          var outs = OutputDevices();
+          string device = Settings.beepDevice;
+          int id = string.IsNullOrEmpty(device) ? -1 : Audio.Pick(outs, device);
+          var fmt = new WAVEFORMATEX { wFormatTag = 1, nChannels = (ushort)ch, nSamplesPerSec = (uint)rate, nAvgBytesPerSec = (uint)(rate * 2 * ch), nBlockAlign = (ushort)(2 * ch), wBitsPerSample = 16, cbSize = 0 };
+          IntPtr hh;
+          int r = waveOutOpen(out hh, id >= 0 ? (uint)id : WAVE_MAPPER, ref fmt, IntPtr.Zero, IntPtr.Zero, 0);
+          if (r != 0) { BardApp.Log("Lore's voice: Windows wouldn't open the headset (waveOut error " + r + ")."); return; }
+          h = hh; playing = hh;
+          var sw = Stopwatch.StartNew();
+          for (;;) {
+            byte[] b = null;
+            lock (k) {
+              while (q.Count == 0 && !ended && !stopped) Monitor.Wait(k, 100);
+              if (stopped) break;
+              if (q.Count > 0) b = q.Dequeue();
+              else if (ended) break;
+            }
+            Reap(hdrs, datas);
+            if (b == null || b.Length == 0) continue;
+            IntPtr data = Marshal.AllocHGlobal(b.Length); Marshal.Copy(b, 0, data, b.Length);
+            IntPtr hdr = Marshal.AllocHGlobal(HdrSize);
+            for (int i = 0; i < HdrSize; i++) Marshal.WriteByte(hdr, i, 0);
+            Marshal.WriteIntPtr(hdr, 0, data); Marshal.WriteInt32(hdr, OffLen, b.Length);
+            waveOutPrepareHeader(hh, hdr, HdrSize);
+            waveOutWrite(hh, hdr, HdrSize);
+            hdrs.Add(hdr); datas.Add(data); queuedBytes += b.Length;
+          }
+          // All of it queued: wait until it has been played (or hushed).
+          long ms = 1000L * queuedBytes / Math.Max(1, rate * 2 * ch) + 1500;
+          while (!stopped && sw.ElapsedMilliseconds < ms + 60000) { Reap(hdrs, datas); if (hdrs.Count == 0) break; Thread.Sleep(10); }
+        }
+      } catch (Exception e) { BardApp.Log("Lore's voice (streamed): " + e.Message); }
+      finally {
+        var hh = h; h = IntPtr.Zero;
+        if (hh != IntPtr.Zero) {
+          if (playing == hh) playing = IntPtr.Zero;
+          try { waveOutReset(hh); } catch { }
+          for (int i = 0; i < hdrs.Count; i++) { try { waveOutUnprepareHeader(hh, hdrs[i], HdrSize); } catch { } Marshal.FreeHGlobal(hdrs[i]); Marshal.FreeHGlobal(datas[i]); }
+          try { waveOutClose(hh); } catch { }
+        }
+      }
+    }
+    // Pieces Windows has finished playing: give their memory back.
+    void Reap(List<IntPtr> hdrs, List<IntPtr> datas) {
+      for (int i = hdrs.Count - 1; i >= 0; i--) {
+        if ((Marshal.ReadInt32(hdrs[i], OffFlags) & WHDR_DONE) == 0) continue;
+        waveOutUnprepareHeader(h, hdrs[i], HdrSize);
+        Marshal.FreeHGlobal(hdrs[i]); Marshal.FreeHGlobal(datas[i]);
+        hdrs.RemoveAt(i); datas.RemoveAt(i);
+      }
+    }
+  }
   // RIFF/WAVE, PCM 16-bit: the "fmt " and "data" chunks, wherever they are.
   public static bool ReadWav(byte[] b, out byte[] pcm, out int rate, out int ch) {
     pcm = null; rate = 0; ch = 0; int bits = 0;
