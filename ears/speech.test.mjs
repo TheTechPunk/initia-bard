@@ -83,3 +83,40 @@ test("speech frames come out even when no music arrives", async () => {
   assert.equal(got.length, 2);
   s.destroy();
 });
+
+test("a WAV streamed in odd pieces gives exactly the frames of the whole file", async () => {
+  const { WavStream } = await import("./speech.mjs");
+  const samples = Array.from({ length: 24000 + 377 }, (_, i) => Math.round(Math.sin(i / 7) * 9000));
+  const whole = wav(samples);
+  const want = toFrames(parseWav(whole), 0.8);
+  // Unknown length in the header, as Initia streams it.
+  const streamed = Buffer.from(whole); streamed.writeUInt32LE(0xffffffff, 4); streamed.writeUInt32LE(0xffffffff, 40);
+  for (const cut of [1, 3, 45, 1001, 4800]) {
+    const ws = new WavStream(0.8), got = [];
+    for (let i = 0; i < streamed.length; i += cut) got.push(...ws.push(streamed.subarray(i, i + cut)));
+    got.push(...ws.end());
+    assert.equal(got.length, want.length, `pieces of ${cut}`);
+    assert.ok(got.every((f, k) => f.equals(want[k])), `pieces of ${cut}`);
+  }
+});
+
+test("frames come out while the WAV is still arriving; junk is refused", async () => {
+  const { WavStream } = await import("./speech.mjs");
+  const w = wav(new Array(2400).fill(300)), ws = new WavStream();
+  assert.equal(ws.push(w.subarray(0, 30)).length, 0);
+  assert.ok(ws.push(w.subarray(30, 44 + 1200)).length >= 1); // half the audio in: frames already
+  assert.throws(() => new WavStream().push(Buffer.from("not a wav at all, really not")), /not a WAV/);
+  assert.equal(new WavStream().end().length, 0);
+});
+
+test("a held voice doesn't say it's done when a stream pauses; release ends it", () => {
+  const m = new Music();
+  const spoken = [];
+  m.onSpoken = (id) => spoken.push(id);
+  m.spoken = Music.prototype.spoken.bind(m);
+  m.hold("recap:1");
+  m.spoken();
+  assert.equal(spoken.length, 0);
+  m.release();
+  return new Promise((r) => setTimeout(() => { assert.deepEqual(spoken, ["recap:1"]); clearInterval(m.timer); r(); }, 400));
+});
