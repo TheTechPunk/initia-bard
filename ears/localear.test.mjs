@@ -162,3 +162,31 @@ test("Mark key with nothing said: the window closes quietly", () => {
   clock += 3100; ear.tick();
   assert.equal(expired.length, 1); assert.equal(expired[0].note, true); assert.deepEqual(finals, []);
 });
+
+test("barge-in: the sentence that cut Lore off is the order, with no 'Hey Lore' said", () => {
+  let clock = 1000, endNow = false;
+  const finals = [], partials = [];
+  const ear = new LocalEar(scripted([{ text: "NO THE OTHER ONE", end: true, endNow: () => endNow }, { text: "THANKS EVERYONE", end: true, endNow: () => endNow }]), {
+    onFinal: (f) => finals.push(f), onPartial: (t, at, e) => { partials.push(t); e.barge(); }, now: () => clock,
+  });
+  ear.feed(new Float32Array(960).fill(0.1));
+  assert.deepEqual(partials, ["NO THE OTHER ONE"]);
+  endNow = true; clock += 600; ear.tick(); endNow = false;
+  assert.equal(finals.length, 1);
+  assert.equal(finals[0].text, "hey lore no the other one");
+  assert.equal(finals[0].wake, true); assert.equal(finals[0].tap, true); assert.equal(finals[0].barge, true);
+  // Only that sentence: the next one is table talk again.
+  const plain = new LocalEar(scripted([{ text: "THANKS EVERYONE", end: true, endNow: () => endNow }]), { onFinal: (f) => finals.push(f), now: () => clock });
+  plain.feed(new Float32Array(960).fill(0.1)); endNow = true; clock += 600; plain.tick();
+  assert.equal(finals[1].text, "thanks everyone"); assert.equal(finals[1].wake, false); assert.equal(finals[1].barge, undefined);
+});
+
+test("barge-in never turns a Mark note into an order", () => {
+  let clock = 1000, endNow = false;
+  const finals = [];
+  const ear = new LocalEar(scripted([{ text: "THORN IS LOW ON HP", end: true, endNow: () => endNow }]), { onFinal: (f) => finals.push(f), onPartial: (t, at, e) => e.barge(), now: () => clock });
+  ear.prime({ note: true, ms: 8000 });
+  clock += 500; ear.feed(new Float32Array(960).fill(0.1));
+  endNow = true; clock += 600; ear.tick();
+  assert.equal(finals[0].note, true); assert.equal(finals[0].wake, false);
+});

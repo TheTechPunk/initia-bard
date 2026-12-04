@@ -82,8 +82,9 @@ export function makeRecognizer(model, { sherpa = null, threads = 2, hotwords = n
 // onReady(text) when a bare "Hey Lore" is followed by a pause (the ready beep); onFinal({ text, wake, startedAt,
 // endedAt, primed?, wakeOnly? }) when the sentence ends (wakeOnly: "Hey Lore" and then nothing for PRIMED_MS).
 export class LocalEar {
-  constructor(recognizer, { onWake = () => {}, onReady = () => {}, onFinal = () => {}, onExpire = () => {}, now = () => Date.now() } = {}) {
-    this.rec = recognizer; this.onWake = onWake; this.onReady = onReady; this.onFinal = onFinal; this.onExpire = onExpire; this.now = now;
+  constructor(recognizer, { onWake = () => {}, onReady = () => {}, onFinal = () => {}, onExpire = () => {}, onPartial = () => {}, now = () => Date.now() } = {}) {
+    this.rec = recognizer; this.onWake = onWake; this.onReady = onReady; this.onFinal = onFinal; this.onExpire = onExpire; this.onPartial = onPartial; this.now = now;
+    this.barged = false;
     this.readied = false; this.primed = null; this.kws = false; this.nextRec = null;
     this.stream = recognizer.createStream(); this.lastAudio = 0; this.lastFed = 0; this.startedAt = 0; this.woke = false; this.text = "";
   }
@@ -120,6 +121,8 @@ export class LocalEar {
   // A new recognizer (campaign-name hints arrived, mic.mjs): used from the next sentence on.
   useRecognizer(rec) { if (rec) this.nextRec = rec; if (!this.text && !this.lastAudio) this.swapRec(); }
   swapRec() { if (!this.nextRec) return; this.rec = this.nextRec; this.nextRec = null; this.stream = this.rec.createStream(); }
+  // Barge-in (bargein.mjs): the Director cut Lore off with this sentence, so it's the order, as if "Hey Lore" came first.
+  barge() { this.barged = true; }
   cancel() { const had = !!this.primed; this.primed = null; this.noteNow = false; return had; }
   get primedMs() { return this.primed?.ms || PRIMED_MS; }
   tick() {
@@ -138,11 +141,12 @@ export class LocalEar {
   step() {
     while (this.rec.isReady(this.stream)) this.rec.decode(this.stream);
     const text = this.rec.getResult(this.stream).text.trim();
-    if (text !== this.text) { this.text = text; if (!this.woke && hasWake(text)) { this.woke = true; this.onWake(text); } }
+    if (text !== this.text) { this.text = text; if (!this.woke && hasWake(text)) { this.woke = true; this.onWake(text); } if (text) this.onPartial(text, this.startedAt, this); }
     if (this.rec.isEndpoint(this.stream)) {
       const out = { text: this.kws ? fixWake(text) : text.toLowerCase(), wake: this.woke || hasWake(text), startedAt: this.startedAt, endedAt: this.lastAudio };
       if (this.kws) out.spotted = true;
-      const readied = this.readied;
+      const readied = this.readied, barged = this.barged;
+      this.barged = false;
       this.rec.reset(this.stream);
       this.text = ""; this.woke = false; this.startedAt = 0; this.readied = false; this.kws = false;
       if (this.nextRec) this.swapRec();
@@ -152,6 +156,12 @@ export class LocalEar {
       if (this.noteNow || this.primed?.note) {
         const p = this.primed; this.primed = null; this.noteNow = false;
         this.onFinal({ ...out, wake: false, note: true, ...(p ? { startedAt: Math.min(out.startedAt || p.startedAt, p.startedAt) } : {}) });
+        return;
+      }
+      // Lore was cut off by this sentence: it's the order (the cloud adds "Hey Lore" in front, as for a tap).
+      if (barged && !this.primed && !wakeOnly(out.text)) {
+        if (!hasWake(out.text)) out.text = `hey lore ${out.text}`;
+        this.onFinal({ ...out, wake: true, tap: true, barge: true });
         return;
       }
       // A bare "Hey Lore": beep (if the pause didn't already), and the next sentence is the order.
