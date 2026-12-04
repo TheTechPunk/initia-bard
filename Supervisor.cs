@@ -194,7 +194,7 @@ public static class Supervisor {
   public static Dictionary<string, object> Health() {
     var now = DateTime.UtcNow;
     var d = new Dictionary<string, object> {
-      { "v", 1 }, { "app", Brand.Name }, { "version", Brand.Version }, { "build", BuildInfo.Build },
+      { "v", 1 }, { "app", Brand.Name }, { "version", Brand.Version }, { "label", Brand.Label }, { "build", BuildInfo.Build },
       { "runtime", Environment.Version.ToString() }, { "os", Environment.OSVersion.VersionString }, { "is64", Environment.Is64BitProcess },
       { "at", Iso(now) }, { "startedAt", Iso(startedAt) }, { "uptimeSec", (long)(now - startedAt).TotalSeconds },
       { "overall", Overall() }, { "modules", Snapshot() },

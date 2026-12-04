@@ -14,7 +14,7 @@ using Xunit;
 [assembly: CollectionBehavior(DisableTestParallelization = true)]
 
 // BuildInfo is written by the build (build.cmd / LoreDesktop.csproj); the tests use 0.
-public static class BuildInfo { public const int Build = 0; }
+public static class BuildInfo { public const int Build = 0; public const string Label = "dev"; }
 
 namespace LoreDesktop.Tests {
   // Points Setup.Home at a new empty temp folder for the life of the test, then deletes it.

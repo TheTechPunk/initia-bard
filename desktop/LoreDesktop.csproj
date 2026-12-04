@@ -16,6 +16,7 @@
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <ApplicationIcon>..\icon\lore-desktop.ico</ApplicationIcon>
     <LoreBuild Condition="'$(LoreBuild)' == ''">0</LoreBuild>
+    <LoreLabel Condition="'$(LoreLabel)' == ''">dev</LoreLabel>
     <Version>2.0.$(LoreBuild)</Version>
     <FileVersion>2.0.$(LoreBuild).0</FileVersion>
     <Product>Lore Desktop</Product>
@@ -54,6 +55,6 @@
   </ItemGroup>
   <!-- BuildInfo.Build = LoreBuild (InitiaBard.exe gets it from build.cmd instead). -->
   <Target Name="LoreBuildInfo" BeforeTargets="CoreCompile">
-    <WriteLinesToFile File="$(IntermediateOutputPath)LoreBuildInfo.cs" Lines="public static class BuildInfo { public const int Build = $(LoreBuild)%3B }" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <WriteLinesToFile File="$(IntermediateOutputPath)LoreBuildInfo.cs" Lines="public static class BuildInfo { public const int Build = $(LoreBuild)%3B public const string Label = &quot;$(LoreLabel)&quot;%3B }" Overwrite="true" WriteOnlyWhenDifferent="true" />
   </Target>
 </Project>

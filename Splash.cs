@@ -333,13 +333,13 @@ class AboutForm : Form {
     Controls.Add(pic);
     var mono = new Font("Consolas", 9.5f);
     Controls.Add(new Label { Text = Brand.Name + " " + Brand.Major + "." + Brand.Minor, Left = 132, Top = 22, Width = 290, Height = 30, ForeColor = green, Font = new Font("Segoe UI Semibold", 15f) });
-    Controls.Add(new Label { Text = "Version " + Brand.Version + "  ·  .NET " + Environment.Version, Left = 134, Top = 56, Width = 290, Height = 18, Font = mono });
+    Controls.Add(new Label { Text = "Lore " + Brand.LabelAndVersion + "  ·  .NET " + Environment.Version, Left = 134, Top = 56, Width = 290, Height = 18, Font = mono });
     Controls.Add(new Label { Text = "Lore, at your service, sir.", Left = 134, Top = 78, Width = 290, Height = 18, Font = mono, ForeColor = Color.FromArgb(150, 0x4d, 0xff, 0x7c) });
     Controls.Add(new Label { Text = "App:  " + Brand.ExePath + "\r\nData: " + Setup.Home, Left = 20, Top = 132, Width = 400, Height = 40, Font = mono, AutoEllipsis = true });
     var replay = new Button { Text = "Replay start-up", Left = 20, Top = 200, Width = 130, Height = 30, FlatStyle = FlatStyle.Flat, ForeColor = green };
     replay.Click += delegate { Splash.Replay(); };
     var copy = new Button { Text = "Copy version", Left = 160, Top = 200, Width = 110, Height = 30, FlatStyle = FlatStyle.Flat, ForeColor = pale };
-    copy.Click += delegate { try { Clipboard.SetText(Brand.Name + " " + Brand.Version + " (.NET " + Environment.Version + ")"); } catch { } };
+    copy.Click += delegate { try { Clipboard.SetText(Brand.Name + " " + Brand.LabelAndVersion + " (.NET " + Environment.Version + ")"); } catch { } };
     var ok = new Button { Text = "OK", Left = 340, Top = 200, Width = 80, Height = 30, FlatStyle = FlatStyle.Flat, ForeColor = pale, DialogResult = DialogResult.OK };
     Controls.Add(replay); Controls.Add(copy); Controls.Add(ok); AcceptButton = ok; CancelButton = ok;
   }

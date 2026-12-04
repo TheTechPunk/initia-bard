@@ -87,7 +87,7 @@ partial class BardApp : ApplicationContext {
     justUpdated = updated;
     settings = Setup.Load();
     PocketBard.Log = Log;
-    Log(Brand.Name + " " + Initia.Version + " started" + (Installer.RunningInstalled ? " (installed)." : " from " + Installer.Self + "."));
+    Log(Brand.Name + " " + Brand.LabelAndVersion + " started" + (Installer.RunningInstalled ? " (installed)." : " from " + Installer.Self + "."));
     // Installed: keep Settings › Apps showing the version that runs now (it changes with every self-update).
     if (Installer.RunningInstalled) try { Installer.Register(); } catch (Exception e) { Log("Couldn't refresh the Settings › Apps entry: " + e.Message); }
     // Right-click: quick commands first; settings under Settings (until the Config tab is final).
@@ -145,7 +145,7 @@ partial class BardApp : ApplicationContext {
     // By hand: Initia Bard itself, then Lore's ears (a new ears release comes without a new Initia Bard sometimes).
     updateItem.Click += async delegate { await CheckUpdate(true); if (initia != null) await Ears.Ensure(settings.url, Setup.Unprotect(settings.deviceKey)); };
     menu.Items.Add(updateItem);
-    if (Brand.IsLore) menu.Items.Add("About " + Brand.Name + "...", null, delegate { using (var f = new AboutForm()) f.ShowDialog(); });
+    if (Brand.IsLore) menu.Items.Add("About " + Brand.Name + " " + Brand.Label + "...", null, delegate { using (var f = new AboutForm()) f.ShowDialog(); });
     menu.Items.Add("Quit", null, delegate { Quit(); });
     menu.Opening += delegate {
       bool ready = initia != null;
