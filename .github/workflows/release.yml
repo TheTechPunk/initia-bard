@@ -12,6 +12,15 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Lore label (v2.2a, v2.2b, ...)
+        shell: bash
+        run: |
+          git fetch --tags --force --quiet
+          label=$(bash tools/lore-label.sh)
+          [ "$GITHUB_REF" = refs/heads/main ] || label="$label-dev"
+          echo "LORE_LABEL=$label" >> "$GITHUB_ENV"; echo "Label: $label"
       - name: Build number
         shell: bash
         run: echo "BARD_BUILD=$((GITHUB_RUN_NUMBER + 100))" >> "$GITHUB_ENV"
@@ -149,7 +158,7 @@ jobs:
           esha=$(sha256sum LoreEars.zip | cut -d' ' -f1)
           esize=$(stat -c %s LoreEars.zip)
           ever=$(node -p "require('./ears/package.json').version")
-          printf '{"version":"2.1.%s","build":%s,"size":%s,"sha256":"%s","commit":"%s","earsVersion":"%s","earsSize":%s,"earsSha256":"%s"}\n' "$BARD_BUILD" "$BARD_BUILD" "$size" "$sha" "${GITHUB_SHA::7}" "$ever" "$esize" "$esha" > version.json
+          printf '{"label":"%s","version":"2.1.%s","build":%s,"size":%s,"sha256":"%s","commit":"%s","earsVersion":"%s","earsSize":%s,"earsSha256":"%s"}\n' "$LORE_LABEL" "$BARD_BUILD" "$BARD_BUILD" "$size" "$sha" "${GITHUB_SHA::7}" "$ever" "$esize" "$esha" > version.json
           cat version.json
       - uses: actions/upload-artifact@v4
         with:
@@ -167,7 +176,7 @@ jobs:
         run: |
           gh release delete initia-bard-latest --yes --cleanup-tag || true
           gh release create initia-bard-latest InitiaBard.exe LoreEars.zip InitiaLore.streamDeckPlugin version.json \
-            --title "Initia Bard 2.1.$BARD_BUILD" --notes "Built from ${GITHUB_SHA::7}. Download InitiaBard.exe and run it: it offers to install itself (Start menu, Start with Windows, Settings › Apps uninstaller). Installed copies update themselves within 6 hours. Stream Deck: double-click InitiaLore.streamDeckPlugin to install Lore's keys." --latest
+            --title "Initia Bard $LORE_LABEL (2.1.$BARD_BUILD)" --notes "Built from ${GITHUB_SHA::7}. Download InitiaBard.exe and run it: it offers to install itself (Start menu, Start with Windows, Settings › Apps uninstaller). Installed copies update themselves within 6 hours. Stream Deck: double-click InitiaLore.streamDeckPlugin to install Lore's keys." --latest
 
   # Lore Desktop 2.0 (Initia Bard is 1.0): the same source on .NET 8 (desktop/LoreDesktop.csproj), one self-contained Lore.exe, released as
   # "lore-desktop-latest". Installed copies update themselves from there; Initia Bard keeps its own release.
@@ -175,6 +184,15 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Lore label (v2.2a, v2.2b, ...)
+        shell: bash
+        run: |
+          git fetch --tags --force --quiet
+          label=$(bash tools/lore-label.sh)
+          [ "$GITHUB_REF" = refs/heads/main ] || label="$label-dev"
+          echo "LORE_LABEL=$label" >> "$GITHUB_ENV"; echo "Label: $label"
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
@@ -182,7 +200,7 @@ jobs:
         shell: bash
         run: |
           echo "LORE_BUILD=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
-          dotnet publish desktop/LoreDesktop.csproj -c Release -p:LoreBuild=$GITHUB_RUN_NUMBER -o out
+          dotnet publish desktop/LoreDesktop.csproj -c Release -p:LoreBuild=$GITHUB_RUN_NUMBER "-p:LoreLabel=$LORE_LABEL" -o out
           cp out/Lore.exe Lore.exe
           ls -la out
       # Unit tests on the same source (tests/LoreDesktop.Tests): config export/import, the Json shim against the real
@@ -283,7 +301,7 @@ jobs:
         shell: bash
         run: |
           sha=$(sha256sum Lore.exe | cut -d' ' -f1); size=$(stat -c %s Lore.exe)
-          printf '{"app":"Lore Desktop","version":"2.0.%s","build":%s,"size":%s,"sha256":"%s","commit":"%s"}\n' "$LORE_BUILD" "$LORE_BUILD" "$size" "$sha" "${GITHUB_SHA::7}" > version.json
+          printf '{"app":"Lore Desktop","label":"%s","version":"2.0.%s","build":%s,"size":%s,"sha256":"%s","commit":"%s"}\n' "$LORE_LABEL" "$LORE_BUILD" "$LORE_BUILD" "$size" "$sha" "${GITHUB_SHA::7}" > version.json
           cat version.json
       - uses: actions/upload-artifact@v4
         if: always()
@@ -303,4 +321,4 @@ jobs:
         run: |
           gh release delete lore-desktop-latest --yes --cleanup-tag || true
           gh release create lore-desktop-latest Lore.exe version.json --latest=false \
-            --title "Lore Desktop 2.0.$LORE_BUILD" --notes "Built from ${GITHUB_SHA::7}. Download Lore.exe and run it: it installs itself (Start menu, Start with Windows, Settings › Apps uninstaller), takes over from Initia Bard with the same pairing and settings, and updates itself. Initia Bard stays installed as the fallback (Lore tray › Settings › Go back to Initia Bard)."
+            --title "Lore Desktop $LORE_LABEL (2.0.$LORE_BUILD)" --notes "Built from ${GITHUB_SHA::7}. Download Lore.exe and run it: it installs itself (Start menu, Start with Windows, Settings › Apps uninstaller), takes over from Initia Bard with the same pairing and settings, and updates itself. Initia Bard stays installed as the fallback (Lore tray › Settings › Go back to Initia Bard)."

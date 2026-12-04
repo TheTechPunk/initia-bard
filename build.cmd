@@ -7,7 +7,8 @@ set CSC=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe
 if not exist "%CSC%" set CSC=%WINDIR%\Microsoft.NET\Framework\v4.0.30319\csc.exe
 cd /d "%~dp0"
 if "%BARD_BUILD%"=="" set BARD_BUILD=0
-> BuildInfo.cs echo [assembly: System.Reflection.AssemblyVersion("2.1.%BARD_BUILD%.0")] public static class BuildInfo { public const int Build = %BARD_BUILD%; }
+if "%LORE_LABEL%"=="" set LORE_LABEL=dev
+> BuildInfo.cs echo [assembly: System.Reflection.AssemblyVersion("2.1.%BARD_BUILD%.0")] public static class BuildInfo { public const int Build = %BARD_BUILD%; public const string Label = "%LORE_LABEL%"; }
 rem Lore's face (Face.cs, FaceHost.cs) needs the WebView2 SDK: fetched once into wv2\ (wv2.ps1), embedded below.
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0wv2.ps1"
 if errorlevel 1 exit /b 1

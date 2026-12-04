@@ -38,6 +38,10 @@ public static class Brand {
   // What people call the old .NET Framework app (InitiaBard.exe) when Lore Desktop 2.0 talks about it.
   public const string OldApp = "Lore Desktop 1.0 (Initia Bard)";
   public static string Version { get { return Major + "." + Minor + "." + BuildInfo.Build; } }
+  // Lore's release label (Director, 2026-12-04): v2.1 was the known-good point; each push to main after it is v2.2a,
+  // v2.2b, ... (tools/lore-label.sh, stamped by the build). The build number above stays underneath for updates.
+  public static string Label { get { return string.IsNullOrEmpty(BuildInfo.Label) ? "dev" : BuildInfo.Label; } }
+  public static string LabelAndVersion { get { return Label + " (" + Version + ")"; } }
   // The other app's "Start with Windows" value: installing one hands Start with Windows over from the other.
   public const string OtherRunValue = IsLore ? "Initia Bard" : "Lore Desktop";
 }
