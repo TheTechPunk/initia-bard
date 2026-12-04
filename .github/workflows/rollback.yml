@@ -62,6 +62,12 @@ jobs:
         run: |
           git fetch --tags --force
           sha=$(grep -v '^#' known-good.txt | awk -v n="$TO" '$1 == n { print $2 }')
+          # A label (v2.2c) resolves itself even when GitHub refused its tag (older workflow files can't be tagged).
+          if [ -z "$sha" ] && ! git rev-parse -q --verify "$TO^{commit}" >/dev/null; then
+            for c in $(git rev-list --first-parent lore-2.1..HEAD); do
+              [ "$(bash tools/lore-label.sh "$c")" = "$TO" ] && { sha=$c; break; }
+            done
+          fi
           [ -n "$sha" ] || sha="$TO"
           git rev-parse --verify "$sha^{commit}" >/dev/null || { echo "::error::Don't know $TO"; exit 1; }
           echo "TARGET=$(git rev-parse --short "$sha")" >> "$GITHUB_ENV"
