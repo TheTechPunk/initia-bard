@@ -22,10 +22,11 @@ import { Music } from "./music.mjs";
 import { parseWav, toFrames, readyBeep } from "./speech.mjs";
 import { LocalEar, findModel, makeRecognizer, opusDecoder, PRIMED_MS } from "./localear.mjs";
 import { DeckLink } from "./deck.mjs";
+import { Barge } from "./bargein.mjs";
 import { MicEar, MicLink, makeSpotter, opusEncoder, readMicConfig, hotwordsText, backupClip, pruneBackups } from "./mic.mjs";
 import { fileURLToPath } from "node:url";
 
-export const VERSION = "1.8.0";
+export const VERSION = "1.9.0";
 const BASE = (process.env.INITIA_URL || "https://app.initia-ds.com").replace(/\/+$/, "");
 const KEY = process.env.INITIA_KEY || "";
 const DIR = process.env.EARS_DIR || join(process.env.LOCALAPPDATA || process.cwd(), "InitiaBard", "ears-data");
@@ -88,6 +89,18 @@ function earHooks(holder, where) {
     onWake: (text) => { log(`Heard ${where}: "${text.toLowerCase()}"`); deck.state({ face: "listening" }); },
     // "Hey Lore" and a pause: the ready beep, from here (no round trip), and the clip stays open for the order.
     onReady: () => { const ok = readyBeepNow(); log(ok ? "Ready beep" + (MIC.cfg.beepLocal ? " (headset)" : "") : "Ready (no beep: not in a voice channel)"); deck.state({ face: "listening" }); },
+    // Barge-in (bargein.mjs, Initia's "Interrupt Lore by talking" switch): the Director's words while Lore reads a
+    // longer line cut him off at once, and this sentence becomes the order (no "Hey Lore" needed).
+    onPartial: (text, startedAt, ear) => {
+      if (!BARGE.line || !BARGE.check(text, { speaking: loreSpeaking(), startedAt })) return;
+      const id = BARGE.last.id;
+      hushAll();
+      ear.barge();
+      log(`Barge-in ${where}: Lore stopped${id ? ` (${id})` : ""} for "${String(text).toLowerCase()}"`);
+      deck.state({ face: "listening" });
+      toInitia({ t: "barge", id });
+      report();
+    },
     // A Stream Deck window (tap to talk, or Mark's note) closed with nothing said.
     onExpire: (p) => { log(p.note ? "Note window closed (nothing said)" : p.cloud ? "Hey Lore (heard by Initia): no order came" : "Tap to talk: nothing said"); deck.state({ face: "ready" }); },
     // The sentence is over. With "Hey Lore" in it, cut the clip now (instead of after a second of silence) and send
@@ -109,7 +122,7 @@ function earHooks(holder, where) {
       if (!f.wakeOnly) deck.state({ face: "thinking" });
       const acked = !f.wakeOnly && !SELF_SPOKEN.test(f.text) && sayKind("heard");
       const c = holder.clip;
-      if (c && !c.cut) { c.local = { text: f.text, endedAt: f.endedAt, at: Date.now(), acked, tap: !!f.tap }; c.finish(); }
+      if (c && !c.cut) { c.local = { text: f.text, endedAt: f.endedAt, at: Date.now(), acked, tap: !!f.tap, barge: !!f.barge }; c.finish(); }
       else toInitia({ t: "local", text: f.text, startedAt: f.startedAt, endedAt: f.endedAt }); // the clip already went
     },
   };
@@ -137,6 +150,7 @@ const MIC = {
   get deskWanted() { return !!(this.cfg.on && this.cfg.pipe && this.cfg.desk && EAR && !S.want); },
   desk: false,
 };
+const BARGE = new Barge();
 const dSpk = { on: false, last: 0 }; // the Director speaking on Discord (the record follows Discord: mute = off the record)
 const heardOnDiscord = (t) => !!MIC.cfg.recordMuted || dSpk.on || t - dSpk.last < 600;
 function micSetup() {
@@ -225,7 +239,7 @@ function connect() {
 }
 const toInitia = (obj) => { try { if (S.ws?.readyState === WebSocket.OPEN) { S.ws.send(JSON.stringify(obj)); return true; } } catch {} return false; };
 function report() {
-  toInitia({ t: "state", state: S.state, clips: S.clips, failed: S.failed, spooled: spooled().length, version: VERSION, music: music.status(), localEar: !!EAR, mic: { on: !!MIC.cfg.on, active: MIC.active, desk: MIC.active && MIC.desk, kws: !!MIC.spotter, hints: !!MIC.hotRec, kept: MIC.kept, dropped: MIC.dropped, gated: !!MIC.gated } });
+  toInitia({ t: "state", state: S.state, clips: S.clips, failed: S.failed, spooled: spooled().length, version: VERSION, music: music.status(), localEar: !!EAR, barge: BARGE.count, mic: { on: !!MIC.cfg.on, active: MIC.active, desk: MIC.active && MIC.desk, kws: !!MIC.spotter, hints: !!MIC.hotRec, kept: MIC.kept, dropped: MIC.dropped, gated: !!MIC.gated } });
   deck.state({ rec: S.state === "ready" && !S.paused && !!S.want, paused: S.paused });
 }
 
@@ -260,7 +274,7 @@ function onInitia(m) {
     deck.state({ face: "listening" });
     return;
   }
-  if (m.t === "hush") { const had = hushAll(); log(had ? "Lore stopped talking (hush)" : "Hush: Lore wasn't talking"); return report(); }
+  if (m.t === "hush") { BARGE.stop(); const had = hushAll(); log(had ? "Lore stopped talking (hush)" : "Hush: Lore wasn't talking"); return report(); }
 }
 
 /* ---------------- Lore's voice ---------------- */
@@ -298,6 +312,7 @@ async function say(m) {
   if (m.cache && kind === "heard" && !(byKind.get(kind) || []).some((x) => x.id === m.id)) byKind.set(kind, [...(byKind.get(kind) || []), { id: m.id, ...clip }].slice(-6));
   if (m.interrupt) hushAll();
   const ok = speak(clip, m.id || null);
+  if (ok) BARGE.start(m, frames.length * 20);
   if (ok) deck.state({ face: "speaking" });
   log(ok ? `Lore says ${m.id || "something"} (${(frames.length / 50).toFixed(1)} s)` : "Lore can't speak: not in a voice channel");
   toInitia({ t: "said", id: m.id || null, ok, ms: frames.length * 20, ...(ok ? {} : { error: "Lore isn't in the voice channel" }) });
@@ -307,21 +322,26 @@ async function say(m) {
 // which plays it in the Director's headset (Mic.cs PlayFile). No channel and no Bard to play it: false.
 const inChannel = () => !!S.want && S.state === "ready";
 let sayN = 0;
+// A line playing in the headset at the desk (Bard plays it; we only know its length): for barge-in.
+const deskSay = { n: 0, until: 0 };
+const loreSpeaking = () => music.speaking() || Date.now() < deskSay.until;
 function speak(clip, id) {
   if (inChannel()) return music.say(clip.frames, { id });
+  deskSay.until = 0;
   if (!clip.wav || !MIC.desk) return false;
   try {
     const dir = join(DIR, "say"); mkdirSync(dir, { recursive: true });
     const file = join(dir, `${Date.now()}-${++sayN}.wav`);
     writeFileSync(file, clip.wav);
     process.stdout.write("@bard " + JSON.stringify({ play: file }) + "\n");
+    const n = ++deskSay.n; deskSay.until = Date.now() + clip.frames.length * 20 + 200;
     // No "spoken" callback from Bard: the face goes back to ready after the line's length.
-    setTimeout(() => { deck.state({ face: "ready" }); toInitia({ t: "spoken", id: id || null }); }, clip.frames.length * 20 + 200).unref?.();
+    setTimeout(() => { if (n === deskSay.n) { deskSay.until = 0; BARGE.stop(); } deck.state({ face: "ready" }); toInitia({ t: "spoken", id: id || null }); }, clip.frames.length * 20 + 200).unref?.();
     return true;
   } catch (e) { log("Couldn't speak at the desk:", e.message); return false; }
 }
-function hushAll() { const had = music.hush(); if (MIC.desk) process.stdout.write("@bard " + JSON.stringify({ say: "hush" }) + "\n"); return had || MIC.desk; }
-music.onSpoken = (id) => { toInitia({ t: "spoken", id: id || null }); deck.state({ face: "ready" }); };
+function hushAll() { deskSay.until = 0; const had = music.hush(); if (MIC.desk) process.stdout.write("@bard " + JSON.stringify({ say: "hush" }) + "\n"); return had || MIC.desk; }
+music.onSpoken = (id) => { BARGE.stop(); toInitia({ t: "spoken", id: id || null }); deck.state({ face: "ready" }); };
 
 /* ---------------- the voice channel ---------------- */
 function join_(m) {
@@ -421,7 +441,7 @@ async function post(c) {
   // Heard locally (localear.mjs): the words, and how long after the end of the sentence this clip left.
   // X-Local-Tap: the order came after a tap on the Stream Deck's Lore key, so the cloud transcript has no "Hey Lore"
   // in it. X-Local-Note: a spoken note for that mark (or "new"), never an order.
-  const local = c.local ? { "X-Local-Text": encodeURIComponent(String(c.local.text).slice(0, 400)), "X-Local-End": String(c.local.endedAt || ""), "X-Local-Sent": String(Date.now()), ...(c.local.acked ? { "X-Local-Acked": "heard" } : {}), ...(c.local.tap ? { "X-Local-Tap": "1" } : {}), ...(c.local.note ? { "X-Local-Note": String(c.local.note) } : {}) } : {};
+  const local = c.local ? { "X-Local-Text": encodeURIComponent(String(c.local.text).slice(0, 400)), "X-Local-End": String(c.local.endedAt || ""), "X-Local-Sent": String(Date.now()), ...(c.local.acked ? { "X-Local-Acked": "heard" } : {}), ...(c.local.tap ? { "X-Local-Tap": "1" } : {}), ...(c.local.barge ? { "X-Local-Barge": "1" } : {}), ...(c.local.note ? { "X-Local-Note": String(c.local.note) } : {}) } : {};
   if (c.mic) local["X-Local-Mic"] = "1"; // the Director's PC mic, not their Discord track
   const r = await fetch(clipUrl(c), { method: "POST", headers: { Authorization: `Bearer ${KEY}`, "Content-Type": "audio/ogg", "User-Agent": `InitiaLoreEars/${VERSION}`, ...local }, body: c.bytes });
   if (r.status === 400 || r.status === 404 || r.status === 413) { log(`Initia refused a clip (${r.status}); dropping it`); return true; }
