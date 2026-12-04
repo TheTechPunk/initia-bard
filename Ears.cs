@@ -107,6 +107,14 @@ public static class Ears {
       var m = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(json);
       // The ready beep in the Director's headset (Mic.cs), not the voice channel.
       if (Initia.S(m, "beep") == "ready") { Mic.Beep(); return; }
+      // Lore speaking at the desk (no voice channel): a WAV the ears saved in their data folder, played on the headset.
+      string play = Initia.S(m, "play");
+      if (!string.IsNullOrEmpty(play)) {
+        string full = Path.GetFullPath(play), dir = Path.GetFullPath(DataDir) + Path.DirectorySeparatorChar;
+        if (full.StartsWith(dir, StringComparison.OrdinalIgnoreCase) && full.EndsWith(".wav", StringComparison.OrdinalIgnoreCase)) Mic.PlayFile(full);
+        return;
+      }
+      if (Initia.S(m, "say") == "hush") { Mic.Hush(); return; }
       string music = Initia.S(m, "music");
       long at; long.TryParse(Initia.S(m, "at") ?? "0", out at);
       if (music == "start") { Audio.Choose(Initia.S(m, "device"), false, at); Audio.Start(Audio.Chosen, p.StandardInput.BaseStream); }

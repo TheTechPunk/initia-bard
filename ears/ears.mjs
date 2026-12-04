@@ -25,7 +25,7 @@ import { DeckLink } from "./deck.mjs";
 import { MicEar, MicLink, makeSpotter, opusEncoder, readMicConfig, hotwordsText, backupClip, pruneBackups } from "./mic.mjs";
 import { fileURLToPath } from "node:url";
 
-export const VERSION = "1.7.7";
+export const VERSION = "1.8.0";
 const BASE = (process.env.INITIA_URL || "https://app.initia-ds.com").replace(/\/+$/, "");
 const KEY = process.env.INITIA_KEY || "";
 const DIR = process.env.EARS_DIR || join(process.env.LOCALAPPDATA || process.cwd(), "InitiaBard", "ears-data");
@@ -131,6 +131,11 @@ function discordEar() {
 const MIC = {
   cfg: {}, link: null, ear: null, micEar: null, spotter: null, hotRec: null, active: false, dropped: 0, kept: 0, backups: join(DIR, "mic-backup"),
   get wanted() { return !!(this.cfg.on && this.cfg.pipe && EAR && S.want && !S.paused && S.director && S.allow.has(String(S.director))); },
+  // Desk mode (ears 1.8.0, the Director 2026-12-04): Lore's face is up, he isn't in a voice channel, "Hey Lore at my
+  // desk" is ticked (Initia Bard writes desk: true in mic.json). Orders only go up (/bard/ears/desk); nothing else is
+  // kept or uploaded, and Lore answers in the Director's headset.
+  get deskWanted() { return !!(this.cfg.on && this.cfg.pipe && this.cfg.desk && EAR && !S.want); },
+  desk: false,
 };
 const dSpk = { on: false, last: 0 }; // the Director speaking on Discord (the record follows Discord: mute = off the record)
 const heardOnDiscord = (t) => !!MIC.cfg.recordMuted || dSpk.on || t - dSpk.last < 600;
@@ -150,21 +155,25 @@ function micSetup() {
   pruneBackups(MIC.backups);
 }
 function micState() {
-  const was = MIC.active;
-  MIC.active = !!(MIC.link?.healthy && MIC.wanted);
-  if (was === MIC.active) return;
-  log(MIC.active ? "Local mic on: Lore hears the Director on this PC" : "Local mic off: Lore hears the Director on Discord");
+  const was = MIC.active, wasDesk = MIC.desk;
+  MIC.desk = !MIC.wanted && MIC.deskWanted;
+  MIC.active = !!(MIC.link?.healthy && (MIC.wanted || MIC.desk));
+  if (was === MIC.active && wasDesk === MIC.desk) return;
+  if (MIC.desk && !wasDesk) toInitia({ t: "names" }); // tonight's names for the recognizer, as when joining a channel
+  log(!MIC.active ? "Local mic off: Lore hears the Director on Discord" : MIC.desk ? "Local mic on at the desk: Hey Lore works without a voice channel (orders only)" : "Local mic on: Lore hears the Director on this PC");
   if (!MIC.active) { MIC.micEar?.finish(); talking(false, "mic"); }
   report();
 }
 setInterval(() => {
   MIC.cfg = readMicConfig(join(DIR, "mic.json"));
   if (MIC.cfg.on && EAR) micSetup();
-  MIC.link?.want(MIC.wanted ? String(MIC.cfg.pipe) : null);
+  MIC.link?.want(MIC.wanted || MIC.deskWanted ? String(MIC.cfg.pipe) : null);
   micState();
 }, 1000).unref?.();
 // A clip from the local mic: orders and notes always go up; plain speech only if Discord heard it too.
 function micClip(c) {
+  // At the desk: only an order goes up, to its own door, and nothing is kept.
+  if (MIC.desk) { if (c.local && !c.local.note) uploadDesk({ t: c.t, d: c.d, bytes: oggOpus(c.packets, { channels: 1 }), local: c.local }); return; }
   if (!S.want || S.paused) return;
   if (!c.local && !c.discord) { MIC.dropped++; return; }
   const bytes = oggOpus(c.packets, { channels: 1 });
@@ -175,7 +184,7 @@ function micClip(c) {
 // The ready beep: in the Director's headset only (Initia Bard plays it, Mic.cs) when they've ticked that, else in the
 // voice channel as before.
 function readyBeepNow() {
-  if (MIC.cfg.beepLocal) { process.stdout.write("@bard " + JSON.stringify({ beep: "ready" }) + "\n"); return true; }
+  if (MIC.cfg.beepLocal || !inChannel()) { process.stdout.write("@bard " + JSON.stringify({ beep: "ready" }) + "\n"); return true; }
   return music.say(READY_BEEP, { id: "ready" });
 }
 // The Director talking right now (for the face: it holds its remarks), debounced 300 ms on the way down.
@@ -216,7 +225,7 @@ function connect() {
 }
 const toInitia = (obj) => { try { if (S.ws?.readyState === WebSocket.OPEN) { S.ws.send(JSON.stringify(obj)); return true; } } catch {} return false; };
 function report() {
-  toInitia({ t: "state", state: S.state, clips: S.clips, failed: S.failed, spooled: spooled().length, version: VERSION, music: music.status(), localEar: !!EAR, mic: { on: !!MIC.cfg.on, active: MIC.active, kws: !!MIC.spotter, hints: !!MIC.hotRec, kept: MIC.kept, dropped: MIC.dropped, gated: !!MIC.gated } });
+  toInitia({ t: "state", state: S.state, clips: S.clips, failed: S.failed, spooled: spooled().length, version: VERSION, music: music.status(), localEar: !!EAR, mic: { on: !!MIC.cfg.on, active: MIC.active, desk: MIC.active && MIC.desk, kws: !!MIC.spotter, hints: !!MIC.hotRec, kept: MIC.kept, dropped: MIC.dropped, gated: !!MIC.gated } });
   deck.state({ rec: S.state === "ready" && !S.paused && !!S.want, paused: S.paused });
 }
 
@@ -251,7 +260,7 @@ function onInitia(m) {
     deck.state({ face: "listening" });
     return;
   }
-  if (m.t === "hush") { const had = music.hush(); log(had ? "Lore stopped talking (hush)" : "Hush: Lore wasn't talking"); return report(); }
+  if (m.t === "hush") { const had = hushAll(); log(had ? "Lore stopped talking (hush)" : "Hush: Lore wasn't talking"); return report(); }
 }
 
 /* ---------------- Lore's voice ---------------- */
@@ -266,7 +275,7 @@ function sayKind(kind) {
   const pool = list.length > 1 ? list.filter((x) => x.id !== lastKind[kind]) : list;
   const pick = pool[Math.floor(Math.random() * pool.length)];
   lastKind[kind] = pick.id;
-  const ok = music.say(pick.frames, { id: pick.id });
+  const ok = speak(pick, pick.id);
   if (ok) log(`Lore says ${pick.id} (heard on this PC)`);
   return ok;
 }
@@ -276,22 +285,42 @@ const READY_BEEP = readyBeep();
 async function say(m) {
   const path = String(m.path || "");
   if (!/^\/bard\/ears\/say\?/.test(path)) throw new Error("bad path");
-  let frames = m.cache ? voiceCache.get(path) : null;
-  if (!frames) {
+  let clip = m.cache ? voiceCache.get(path) : null;
+  if (!clip) {
     const r = await fetch(BASE + path, { headers: { Authorization: `Bearer ${KEY}`, "User-Agent": `InitiaLoreEars/${VERSION}` } });
     if (!r.ok) throw new Error(`Initia answered ${r.status}`);
-    frames = toFrames(parseWav(Buffer.from(await r.arrayBuffer())), Math.max(0, Math.min(2, Number(m.gain) || 1)));
-    if (m.cache) { voiceCache.set(path, frames); while (voiceCache.size > 40) voiceCache.delete(voiceCache.keys().next().value); }
+    const wav = Buffer.from(await r.arrayBuffer());
+    clip = { wav, frames: toFrames(parseWav(wav), Math.max(0, Math.min(2, Number(m.gain) || 1))) };
+    if (m.cache) { voiceCache.set(path, clip); while (voiceCache.size > 40) voiceCache.delete(voiceCache.keys().next().value); }
   }
+  const frames = clip.frames;
   const kind = String(m.id || "").split(":")[0];
-  if (m.cache && kind === "heard" && !(byKind.get(kind) || []).some((x) => x.id === m.id)) byKind.set(kind, [...(byKind.get(kind) || []), { id: m.id, frames }].slice(-6));
-  if (m.interrupt) music.hush();
-  const ok = music.say(frames, { id: m.id || null });
+  if (m.cache && kind === "heard" && !(byKind.get(kind) || []).some((x) => x.id === m.id)) byKind.set(kind, [...(byKind.get(kind) || []), { id: m.id, ...clip }].slice(-6));
+  if (m.interrupt) hushAll();
+  const ok = speak(clip, m.id || null);
   if (ok) deck.state({ face: "speaking" });
   log(ok ? `Lore says ${m.id || "something"} (${(frames.length / 50).toFixed(1)} s)` : "Lore can't speak: not in a voice channel");
   toInitia({ t: "said", id: m.id || null, ok, ms: frames.length * 20, ...(ok ? {} : { error: "Lore isn't in the voice channel" }) });
   report();
 }
+// In the voice channel: through Discord, so the players hear him. Otherwise (the desk): the WAV goes to Initia Bard,
+// which plays it in the Director's headset (Mic.cs PlayFile). No channel and no Bard to play it: false.
+const inChannel = () => !!S.want && S.state === "ready";
+let sayN = 0;
+function speak(clip, id) {
+  if (inChannel()) return music.say(clip.frames, { id });
+  if (!clip.wav || !MIC.desk) return false;
+  try {
+    const dir = join(DIR, "say"); mkdirSync(dir, { recursive: true });
+    const file = join(dir, `${Date.now()}-${++sayN}.wav`);
+    writeFileSync(file, clip.wav);
+    process.stdout.write("@bard " + JSON.stringify({ play: file }) + "\n");
+    // No "spoken" callback from Bard: the face goes back to ready after the line's length.
+    setTimeout(() => { deck.state({ face: "ready" }); toInitia({ t: "spoken", id: id || null }); }, clip.frames.length * 20 + 200).unref?.();
+    return true;
+  } catch (e) { log("Couldn't speak at the desk:", e.message); return false; }
+}
+function hushAll() { const had = music.hush(); if (MIC.desk) process.stdout.write("@bard " + JSON.stringify({ say: "hush" }) + "\n"); return had || MIC.desk; }
 music.onSpoken = (id) => { toInitia({ t: "spoken", id: id || null }); deck.state({ face: "ready" }); };
 
 /* ---------------- the voice channel ---------------- */
@@ -398,6 +427,18 @@ async function post(c) {
   if (r.status === 400 || r.status === 404 || r.status === 413) { log(`Initia refused a clip (${r.status}); dropping it`); return true; }
   if (!r.ok) throw new Error(`Initia answered ${r.status}`);
   return true;
+}
+// An order heard at the desk (no voice channel): one try, then a second; never spooled (stale orders are dropped anyway).
+async function uploadDesk(c) {
+  const local = { "X-Local-Text": encodeURIComponent(String(c.local.text).slice(0, 400)), "X-Local-End": String(c.local.endedAt || ""), "X-Local-Sent": String(Date.now()), ...(c.local.acked ? { "X-Local-Acked": "heard" } : {}), ...(c.local.tap ? { "X-Local-Tap": "1" } : {}), "X-Local-Mic": "1" };
+  const url = `${BASE}/bard/ears/desk?${new URLSearchParams({ t: String(c.t), d: String(c.d) })}`;
+  for (let i = 0; i < 2; i++) {
+    try {
+      const r = await fetch(url, { method: "POST", headers: { Authorization: `Bearer ${KEY}`, "Content-Type": "audio/ogg", "User-Agent": `InitiaLoreEars/${VERSION}`, ...local }, body: c.bytes });
+      if (r.ok) return; if (r.status < 500) { log(`Initia refused a desk order (${r.status})`); return; }
+    } catch (e) { if (i) log("Desk order failed:", e.message); }
+    await new Promise((r) => setTimeout(r, 800));
+  }
 }
 async function upload(c) {
   for (let i = 0; i < 3; i++) {

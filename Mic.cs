@@ -32,6 +32,7 @@ public class MicSettings {
   public string beepDevice = "";  // "" = Windows' default playback device
   public bool backup = true;      // keep a copy of my track on this PC (ears-data\mic-backup, 30 days)
   public bool recordMuted;        // record my mic for the transcript even while Discord has me muted (off: Discord decides)
+  public bool desk = true;        // "Hey Lore" at my desk while Lore's face is up and nobody's in a voice channel (orders only)
 }
 
 public static class Mic {
@@ -73,13 +74,17 @@ public static class Mic {
   public static void Restart() { StopServer(); var t = server; if (t != null) try { t.Join(3000); } catch { } }
   public static void Shutdown() { StopServer(); var cfg = Settings; if (cfg.on) { pipeName = null; WriteEarsFile(); } }
 
+  // Lore's face is on screen (Face.cs): with "desk" ticked, the ears listen for "Hey Lore" outside a voice channel too.
+  static volatile bool faceUp;
+  public static void SetFaceUp(bool up) { if (up == faceUp) return; faceUp = up; WriteEarsFile(); }
+
   static void WriteEarsFile() {
     var cfg = Settings;
     try {
       Directory.CreateDirectory(Ears.DataDir);
       var o = new Dictionary<string, object> {
         { "on", cfg.on && pipeName != null }, { "pipe", cfg.on && pipeName != null ? @"\\.\pipe\" + pipeName : null },
-        { "beepLocal", cfg.beepLocal }, { "backup", cfg.backup }, { "recordMuted", cfg.recordMuted }, { "at", DateTime.UtcNow.ToString("o") },
+        { "beepLocal", cfg.beepLocal }, { "backup", cfg.backup }, { "recordMuted", cfg.recordMuted }, { "desk", cfg.desk && faceUp }, { "at", DateTime.UtcNow.ToString("o") },
       };
       File.WriteAllText(EarsFile, new JavaScriptSerializer().Serialize(o), new UTF8Encoding(false));
     } catch { }
@@ -220,12 +225,43 @@ public static class Mic {
   }
   public static void Beep() { var t = new Thread(() => Play(Chirp(), 24000, Settings.beepDevice)) { IsBackground = true, Name = "Lore beep" }; t.Start(); }
 
-  static void Play(byte[] pcm, int rate, string device) {
+  /* ---------------- Lore's voice at the desk ---------------- */
+  // No voice channel (desk mode, ears 1.8.0): the ears save Lore's line as a WAV and ask us to play it on the headset
+  // (Windows' default output unless one is picked). One at a time, in order; "hush" cuts the one playing.
+  static readonly object sayLock = new object();
+  static volatile IntPtr playing = IntPtr.Zero;
+  public static void PlayFile(string file) {
+    var t = new Thread(() => {
+      try {
+        byte[] pcm; int rate, ch;
+        if (!ReadWav(File.ReadAllBytes(file), out pcm, out rate, out ch)) { BardApp.Log("Lore's voice: not a plain 16-bit WAV."); return; }
+        lock (sayLock) Play(pcm, rate, Settings.beepDevice, ch);
+      } catch (Exception e) { BardApp.Log("Lore's voice: " + e.Message); }
+      finally { try { File.Delete(file); } catch { } }
+    }) { IsBackground = true, Name = "Lore says" };
+    t.Start();
+  }
+  public static void Hush() { var h = playing; if (h != IntPtr.Zero) try { waveOutReset(h); } catch { } }
+  // RIFF/WAVE, PCM 16-bit: the "fmt " and "data" chunks, wherever they are.
+  public static bool ReadWav(byte[] b, out byte[] pcm, out int rate, out int ch) {
+    pcm = null; rate = 0; ch = 0; int bits = 0;
+    if (b.Length < 12 || Encoding.ASCII.GetString(b, 0, 4) != "RIFF" || Encoding.ASCII.GetString(b, 8, 4) != "WAVE") return false;
+    for (int i = 12; i + 8 <= b.Length;) {
+      string id = Encoding.ASCII.GetString(b, i, 4); int len = BitConverter.ToInt32(b, i + 4);
+      if (len < 0 || i + 8 + len > b.Length) len = b.Length - i - 8;
+      if (id == "fmt " && len >= 16) { if (BitConverter.ToInt16(b, i + 8) != 1) return false; ch = BitConverter.ToInt16(b, i + 10); rate = BitConverter.ToInt32(b, i + 12); bits = BitConverter.ToInt16(b, i + 22); }
+      else if (id == "data") { pcm = new byte[len]; Buffer.BlockCopy(b, i + 8, pcm, 0, len); }
+      i += 8 + len + (len & 1);
+    }
+    return pcm != null && bits == 16 && rate > 0 && (ch == 1 || ch == 2);
+  }
+
+  static void Play(byte[] pcm, int rate, string device, int channels = 1) {
     IntPtr h = IntPtr.Zero, hdr = IntPtr.Zero, data = IntPtr.Zero;
     try {
       var outs = OutputDevices();
       int id = string.IsNullOrEmpty(device) ? -1 : Audio.Pick(outs, device);
-      var fmt = new WAVEFORMATEX { wFormatTag = 1, nChannels = 1, nSamplesPerSec = (uint)rate, nAvgBytesPerSec = (uint)rate * 2, nBlockAlign = 2, wBitsPerSample = 16, cbSize = 0 };
+      var fmt = new WAVEFORMATEX { wFormatTag = 1, nChannels = (ushort)channels, nSamplesPerSec = (uint)rate, nAvgBytesPerSec = (uint)(rate * 2 * channels), nBlockAlign = (ushort)(2 * channels), wBitsPerSample = 16, cbSize = 0 };
       int r = waveOutOpen(out h, id >= 0 ? (uint)id : WAVE_MAPPER, ref fmt, IntPtr.Zero, IntPtr.Zero, 0);
       if (r != 0) { BardApp.Log("Lore's beep: Windows wouldn't open the headset (waveOut error " + r + ")."); return; }
       data = Marshal.AllocHGlobal(pcm.Length); Marshal.Copy(pcm, 0, data, pcm.Length);
@@ -234,8 +270,11 @@ public static class Mic {
       Marshal.WriteIntPtr(hdr, 0, data); Marshal.WriteInt32(hdr, OffLen, pcm.Length);
       waveOutPrepareHeader(h, hdr, HdrSize);
       waveOutWrite(h, hdr, HdrSize);
+      playing = h;
       var sw = Stopwatch.StartNew();
-      while ((Marshal.ReadInt32(hdr, OffFlags) & WHDR_DONE) == 0 && sw.ElapsedMilliseconds < 2000) Thread.Sleep(10);
+      long ms = 1000L * pcm.Length / Math.Max(1, rate * 2 * channels) + 1500;
+      while ((Marshal.ReadInt32(hdr, OffFlags) & WHDR_DONE) == 0 && sw.ElapsedMilliseconds < ms) Thread.Sleep(10);
+      playing = IntPtr.Zero;
     } catch (Exception e) { BardApp.Log("Lore's beep: " + e.Message); }
     finally {
       if (h != IntPtr.Zero) { waveOutReset(h); if (hdr != IntPtr.Zero) waveOutUnprepareHeader(h, hdr, HdrSize); waveOutClose(h); }
@@ -319,6 +358,9 @@ partial class BardApp {
     var muted = new ToolStripMenuItem("Record me even while Discord has me muted") { Checked = cfg.recordMuted, ToolTipText = "Off: plain table talk is on the record only when Discord also hears you. \"Hey Lore\" and the Lore key work either way." };
     muted.Click += delegate { Mic.Change(c => c.recordMuted = !c.recordMuted); };
     root.DropDownItems.Add(muted);
+    var desk = new ToolStripMenuItem("Hey Lore at my desk (face up, no voice channel)") { Checked = cfg.desk, ToolTipText = "While Lore's face is on screen and he isn't in a Discord voice channel, \"Hey Lore\" still works on this mic, for you only. Only orders go to Initia; nothing is recorded. He answers in your headset." };
+    desk.Click += delegate { Mic.Change(c => c.desk = !c.desk); };
+    root.DropDownItems.Add(desk);
     root.DropDownItems.Add("Open my mic copies", null, delegate { try { Directory.CreateDirectory(Mic.BackupDir); Process.Start("explorer.exe", "\"" + Mic.BackupDir + "\""); } catch { } });
   }
 
