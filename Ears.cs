@@ -115,6 +115,14 @@ public static class Ears {
         return;
       }
       if (Initia.S(m, "say") == "hush") { Mic.Hush(); return; }
+      // Lore's answer at the desk, streamed (ears 1.11.0): start, base64 pieces of 16-bit PCM, end; n ties them together.
+      string pcm = Initia.S(m, "pcm");
+      if (!string.IsNullOrEmpty(pcm)) {
+        long n; int rate, ch;
+        long.TryParse(Initia.S(m, "n") ?? "0", out n); int.TryParse(Initia.S(m, "rate") ?? "0", out rate); int.TryParse(Initia.S(m, "ch") ?? "1", out ch);
+        Mic.StreamPcm(n, pcm, rate, ch);
+        return;
+      }
       string music = Initia.S(m, "music");
       long at; long.TryParse(Initia.S(m, "at") ?? "0", out at);
       if (music == "start") { Audio.Choose(Initia.S(m, "device"), false, at); Audio.Start(Audio.Chosen, p.StandardInput.BaseStream); }

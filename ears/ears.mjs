@@ -26,7 +26,7 @@ import { Barge } from "./bargein.mjs";
 import { MicEar, MicLink, makeSpotter, opusEncoder, readMicConfig, hotwordsText, backupClip, pruneBackups } from "./mic.mjs";
 import { fileURLToPath } from "node:url";
 
-export const VERSION = "1.10.0";
+export const VERSION = "1.11.0";
 const BASE = (process.env.INITIA_URL || "https://app.initia-ds.com").replace(/\/+$/, "");
 const KEY = process.env.INITIA_KEY || "";
 const DIR = process.env.EARS_DIR || join(process.env.LOCALAPPDATA || process.cwd(), "InitiaBard", "ears-data");
@@ -119,7 +119,7 @@ function earHooks(holder, where) {
         return;
       }
       if (!f.wake) return;
-      if (!f.wakeOnly) deck.state({ face: "thinking" });
+      if (!f.wakeOnly) { thinking.until = Date.now() + THINK_MS; deck.state({ face: "thinking" }); }
       const acked = !f.wakeOnly && !SELF_SPOKEN.test(f.text) && sayKind("heard");
       const c = holder.clip;
       if (c && !c.cut) { c.local = { text: f.text, endedAt: f.endedAt, at: Date.now(), acked, tap: !!f.tap, barge: !!f.barge }; c.finish(); }
@@ -239,7 +239,7 @@ function connect() {
 }
 const toInitia = (obj) => { try { if (S.ws?.readyState === WebSocket.OPEN) { S.ws.send(JSON.stringify(obj)); return true; } } catch {} return false; };
 function report() {
-  toInitia({ t: "state", state: S.state, clips: S.clips, failed: S.failed, spooled: spooled().length, version: VERSION, music: music.status(), localEar: !!EAR, barge: BARGE.count, mic: { on: !!MIC.cfg.on, active: MIC.active, desk: MIC.active && MIC.desk, kws: !!MIC.spotter, hints: !!MIC.hotRec, kept: MIC.kept, dropped: MIC.dropped, gated: !!MIC.gated } });
+  toInitia({ t: "state", state: S.state, clips: S.clips, failed: S.failed, spooled: spooled().length, version: VERSION, music: music.status(), localEar: !!EAR, barge: BARGE.count, mic: { on: !!MIC.cfg.on, active: MIC.active, desk: MIC.active && MIC.desk, deskStream: true, kws: !!MIC.spotter, hints: !!MIC.hotRec, kept: MIC.kept, dropped: MIC.dropped, gated: !!MIC.gated } });
   deck.state({ rec: S.state === "ready" && !S.paused && !!S.want, paused: S.paused });
 }
 
@@ -326,7 +326,14 @@ let sayN = 0;
 // A line playing in the headset at the desk (Bard plays it; we only know its length): for barge-in.
 const deskSay = { n: 0, until: 0 };
 const loreSpeaking = () => music.speaking() || Date.now() < deskSay.until;
+// An order sent and not answered yet: after "Processing." the face goes back to thinking, not ready (the Director,
+// 2026-12-04: hide the wait). Ends when Initia sends anything but those lines, or after THINK_MS.
+const THINK_MS = 30_000;
+const thinking = { until: 0 };
+const restFace = () => deck.state({ face: Date.now() < thinking.until ? "thinking" : "ready" });
+const ackKind = (id) => /^(?:heard|wake)\b/.test(String(id || ""));
 function speak(clip, id) {
+  if (!ackKind(id)) thinking.until = 0;
   if (inChannel()) return music.say(clip.frames, { id });
   deskSay.until = 0;
   if (!clip.wav || !MIC.desk) return false;
@@ -337,7 +344,7 @@ function speak(clip, id) {
     process.stdout.write("@bard " + JSON.stringify({ play: file }) + "\n");
     const n = ++deskSay.n; deskSay.until = Date.now() + clip.frames.length * 20 + 200;
     // No "spoken" callback from Bard: the face goes back to ready after the line's length.
-    setTimeout(() => { if (n === deskSay.n) { deskSay.until = 0; BARGE.stop(); } deck.state({ face: "ready" }); toInitia({ t: "spoken", id: id || null }); }, clip.frames.length * 20 + 200).unref?.();
+    setTimeout(() => { if (n === deskSay.n) { deskSay.until = 0; BARGE.stop(); } restFace(); toInitia({ t: "spoken", id: id || null }); }, clip.frames.length * 20 + 200).unref?.();
     return true;
   } catch (e) { log("Couldn't speak at the desk:", e.message); return false; }
 }
@@ -348,11 +355,12 @@ function hushAll() { deskSay.until = 0; const cut = hangUp(false); const had = m
 const PRIME = 8;                     // 160 ms of audio before he starts
 let STREAM = null;
 // release=false: the caller hushes the player itself (music.hush ends the hold), so "spoken" goes out once.
-function hangUp(release = true) { const s = STREAM; STREAM = null; if (s) { try { s.ctrl.abort(); } catch {} if (release) music.release(); } return !!s; }
+function hangUp(release = true) { const s = STREAM; STREAM = null; if (s) { try { s.ctrl.abort(); } catch {} if (release && !s.desk) music.release(); } return !!s; }
 async function sayStream(m, path) {
   if (m.interrupt) hushAll(); else hangUp();
-  // Streams only play into the voice channel (Initia sends whole files to the desk).
-  if (!inChannel()) { toInitia({ t: "said", id: m.id || null, ok: false, error: "Lore isn't in the voice channel" }); return; }
+  if (!ackKind(m.id)) thinking.until = 0;
+  // At the desk (ears 1.11.0): the PCM goes to Initia Bard as it arrives, and it plays it in the headset (Mic.cs).
+  if (!inChannel()) { if (MIC.desk) return deskStream(m, path); toInitia({ t: "said", id: m.id || null, ok: false, error: "Lore isn't in the voice channel" }); return; }
   const me = { ctrl: new AbortController() }; STREAM = me;
   const t0 = Date.now(), id = m.id || null, ws = new WavStream(Math.max(0, Math.min(2, Number(m.gain) || 1)));
   let started = false, total = 0, pend = [], ok = true;
@@ -391,7 +399,69 @@ async function sayStream(m, path) {
     else if (ok) { log("Lore had nothing to say (empty stream)"); toInitia({ t: "said", id, ok: false, error: "nothing came back" }); }
   }
 }
-music.onSpoken = (id) => { BARGE.stop(); toInitia({ t: "spoken", id: id || null }); deck.state({ face: "ready" }); };
+// Desk streaming: "@bard {"pcm":"start"|"<base64>"|"end","n":N,"rate":24000}" lines; Bard queues the pieces on one
+// waveOut so they play back to back. Only Initia's 16-bit WAV stream (its header, then raw PCM). The face and barge-in
+// follow the audio's length, as for whole files.
+const DESK_PRIME = 24000 * 2 * 0.12;   // 120 ms of audio before the first piece goes (no stutter on a slow sentence)
+async function deskStream(m, path) {
+  const me = { ctrl: new AbortController(), desk: true }; STREAM = me;
+  const t0 = Date.now(), id = m.id || null, n = ++deskSay.n, gain = Math.max(0, Math.min(2, Number(m.gain) || 1));
+  let head = Buffer.alloc(0), fmt = null, pend = [], pendLen = 0, sent = 0, started = false, playStart = 0, odd = null;
+  const bard = (o) => process.stdout.write("@bard " + JSON.stringify({ ...o, n }) + "\n");
+  const flush = (force) => {
+    if (STREAM !== me || (!started && pendLen < DESK_PRIME && !force) || !pendLen) return;
+    let b = Buffer.concat(pend); pend = []; pendLen = 0;
+    if (odd) { b = Buffer.concat([odd, b]); odd = null; }
+    if (b.length & 1) { odd = b.subarray(b.length - 1); b = b.subarray(0, b.length - 1); }
+    if (gain !== 1) for (let i = 0; i + 1 < b.length; i += 2) b.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(b.readInt16LE(i) * gain))), i);
+    if (!started) {
+      started = true; playStart = Date.now();
+      bard({ pcm: "start", rate: fmt.rate, ch: fmt.ch });
+      BARGE.start(m, 600_000);
+      deck.state({ face: "speaking" });
+      log(`Lore says ${id || "something"} (desk, streamed, first words ${Date.now() - t0} ms)`);
+      toInitia({ t: "said", id, ok: true, stream: true, firstMs: Date.now() - t0 });
+      report();
+    }
+    for (let i = 0; i < b.length; i += 24000) bard({ pcm: b.subarray(i, i + 24000).toString("base64") });
+    sent += b.length;
+    deskSay.until = playStart + Math.round(sent / (fmt.rate * 2 * fmt.ch) * 1000) + 300;
+  };
+  try {
+    const r = await fetch(BASE + path, { headers: { Authorization: `Bearer ${KEY}`, "User-Agent": `InitiaLoreEars/${VERSION}` }, signal: me.ctrl.signal });
+    if (!r.ok) throw new Error(`Initia answered ${r.status}`);
+    for await (const chunk of r.body) {
+      if (STREAM !== me) break;
+      let b = Buffer.from(chunk);
+      if (!fmt) {
+        head = Buffer.concat([head, b]);
+        const d = head.indexOf("data");
+        if (d < 0 || head.length < d + 8) { if (head.length > 4096) throw new Error("not a WAV stream"); continue; }
+        const f = head.indexOf("fmt ");
+        if (head.toString("ascii", 0, 4) !== "RIFF" || f < 0) throw new Error("not a WAV stream");
+        fmt = { ch: head.readUInt16LE(f + 10), rate: head.readUInt32LE(f + 12), bits: head.readUInt16LE(f + 22) };
+        if (fmt.bits !== 16) throw new Error("not 16-bit audio");
+        b = head.subarray(d + 8); head = null;
+      }
+      if (b.length) { pend.push(b); pendLen += b.length; flush(false); }
+    }
+    if (STREAM === me && fmt) flush(true);
+  } catch (e) {
+    if (STREAM !== me || e?.name === "AbortError") { if (started) bard({ pcm: "end" }); return; }
+    if (!started) { STREAM = null; throw e; }
+    log("Lore's speech stream broke off:", e.message);
+  }
+  if (started) bard({ pcm: "end" });
+  if (STREAM === me) {
+    STREAM = null;
+    if (started) {
+      log(`Lore said ${id || "something"} (${(sent / (fmt.rate * 2 * fmt.ch)).toFixed(1)} s, desk, streamed)`);
+      const left = Math.max(0, deskSay.until - Date.now());
+      setTimeout(() => { if (n === deskSay.n) { deskSay.until = 0; BARGE.stop(); restFace(); } toInitia({ t: "spoken", id }); }, left).unref?.();
+    } else { log("Lore had nothing to say (empty stream)"); toInitia({ t: "said", id, ok: false, error: "nothing came back" }); restFace(); }
+  }
+}
+music.onSpoken = (id) => { BARGE.stop(); toInitia({ t: "spoken", id: id || null }); restFace(); };
 
 /* ---------------- the voice channel ---------------- */
 function join_(m) {
