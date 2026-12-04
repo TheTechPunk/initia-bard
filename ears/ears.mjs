@@ -19,14 +19,14 @@ import { mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync, append
 import { join } from "node:path";
 import { oggOpus, packetSamples } from "./ogg.mjs";
 import { Music } from "./music.mjs";
-import { parseWav, toFrames, readyBeep } from "./speech.mjs";
+import { parseWav, toFrames, readyBeep, WavStream } from "./speech.mjs";
 import { LocalEar, findModel, makeRecognizer, opusDecoder, PRIMED_MS } from "./localear.mjs";
 import { DeckLink } from "./deck.mjs";
 import { Barge } from "./bargein.mjs";
 import { MicEar, MicLink, makeSpotter, opusEncoder, readMicConfig, hotwordsText, backupClip, pruneBackups } from "./mic.mjs";
 import { fileURLToPath } from "node:url";
 
-export const VERSION = "1.9.0";
+export const VERSION = "1.10.0";
 const BASE = (process.env.INITIA_URL || "https://app.initia-ds.com").replace(/\/+$/, "");
 const KEY = process.env.INITIA_KEY || "";
 const DIR = process.env.EARS_DIR || join(process.env.LOCALAPPDATA || process.cwd(), "InitiaBard", "ears-data");
@@ -299,6 +299,7 @@ const READY_BEEP = readyBeep();
 async function say(m) {
   const path = String(m.path || "");
   if (!/^\/bard\/ears\/say\?/.test(path)) throw new Error("bad path");
+  if (m.stream) return sayStream(m, path);
   let clip = m.cache ? voiceCache.get(path) : null;
   if (!clip) {
     const r = await fetch(BASE + path, { headers: { Authorization: `Bearer ${KEY}`, "User-Agent": `InitiaLoreEars/${VERSION}` } });
@@ -340,7 +341,56 @@ function speak(clip, id) {
     return true;
   } catch (e) { log("Couldn't speak at the desk:", e.message); return false; }
 }
-function hushAll() { deskSay.until = 0; const had = music.hush(); if (MIC.desk) process.stdout.write("@bard " + JSON.stringify({ say: "hush" }) + "\n"); return had || MIC.desk; }
+function hushAll() { deskSay.until = 0; const cut = hangUp(false); const had = music.hush() || cut; if (MIC.desk) process.stdout.write("@bard " + JSON.stringify({ say: "hush" }) + "\n"); return had || MIC.desk; }
+// Streamed speech (Initia 2026-12-04, ears 1.10.0): Initia makes the words and the audio while we play them, so Lore
+// starts within about a second instead of after the whole file. A little is buffered first (PRIME) so a slow piece
+// doesn't stutter; "hush" or a newer line hangs up the fetch, which stops Initia making the rest.
+const PRIME = 8;                     // 160 ms of audio before he starts
+let STREAM = null;
+// release=false: the caller hushes the player itself (music.hush ends the hold), so "spoken" goes out once.
+function hangUp(release = true) { const s = STREAM; STREAM = null; if (s) { try { s.ctrl.abort(); } catch {} if (release) music.release(); } return !!s; }
+async function sayStream(m, path) {
+  if (m.interrupt) hushAll(); else hangUp();
+  // Streams only play into the voice channel (Initia sends whole files to the desk).
+  if (!inChannel()) { toInitia({ t: "said", id: m.id || null, ok: false, error: "Lore isn't in the voice channel" }); return; }
+  const me = { ctrl: new AbortController() }; STREAM = me;
+  const t0 = Date.now(), id = m.id || null, ws = new WavStream(Math.max(0, Math.min(2, Number(m.gain) || 1)));
+  let started = false, total = 0, pend = [], ok = true;
+  const out = (frames, force = false) => {
+    if (STREAM !== me) return;
+    pend.push(...frames);
+    if (!started && pend.length < PRIME && !force) return;
+    if (!pend.length) return;
+    if (!started) {
+      started = true;
+      music.hold(id);
+      ok = music.say(pend, { id });
+      // Barge-in: the line's length isn't known yet; it ends when the stream has been said (onSpoken stops it).
+      if (ok) BARGE.start(m, 600_000);
+      if (!ok) { log("Lore can't speak: not in a voice channel"); toInitia({ t: "said", id, ok: false, error: "Lore isn't in the voice channel" }); hangUp(); return; }
+      deck.state({ face: "speaking" });
+      log(`Lore says ${id || "something"} (streamed, first words ${Date.now() - t0} ms)`);
+      toInitia({ t: "said", id, ok: true, stream: true, firstMs: Date.now() - t0 });
+      report();
+    } else music.say(pend, { id });
+    total += pend.length; pend = [];
+  };
+  try {
+    const r = await fetch(BASE + path, { headers: { Authorization: `Bearer ${KEY}`, "User-Agent": `InitiaLoreEars/${VERSION}` }, signal: me.ctrl.signal });
+    if (!r.ok) throw new Error(`Initia answered ${r.status}`);
+    for await (const chunk of r.body) { if (STREAM !== me) break; out(ws.push(Buffer.from(chunk))); }
+    if (STREAM === me) out(ws.end(), true);
+  } catch (e) {
+    if (STREAM !== me || e?.name === "AbortError") return;
+    if (!started) { STREAM = null; throw e; }
+    log("Lore's speech stream broke off:", e.message);
+  }
+  if (STREAM === me) {
+    STREAM = null; music.release();
+    if (started) log(`Lore said ${id || "something"} (${(total / 50).toFixed(1)} s, streamed)`);
+    else if (ok) { log("Lore had nothing to say (empty stream)"); toInitia({ t: "said", id, ok: false, error: "nothing came back" }); }
+  }
+}
 music.onSpoken = (id) => { BARGE.stop(); toInitia({ t: "spoken", id: id || null }); deck.state({ face: "ready" }); };
 
 /* ---------------- the voice channel ---------------- */

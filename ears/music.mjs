@@ -103,7 +103,7 @@ export class Music {
   // Two things share one player: the music (Initia Bard records it only while it's on) and Lore's voice. The player
   // runs while either wants it and Lore is in the channel.
   apply() {
-    const pipe = !!this.conn && (this.cfg.on || !!this.pendingSay || !!this.src?.speech.length);
+    const pipe = !!this.conn && (this.cfg.on || !!this.pendingSay || !!this.src?.speech.length || !!this.holding);
     if (pipe && !this.active) {
       this.active = true;
       this.src = new LivePcm({ gain: () => this.gain, onSpoken: () => this.spoken() });
@@ -142,10 +142,14 @@ export class Music {
     this.pendingSay = frames; this.apply();
     return !!this.src;
   }
-  hush() { const had = !!this.src?.hush(); if (had) this.spoken(); return had; }
+  hush() { const had = !!this.src?.hush() || !!this.holding; this.holding = null; if (had) this.spoken(); return had; }
+  // A streamed line (speech.mjs WavStream): the queue can run dry between pieces. Until release(), that isn't the end.
+  hold(id) { this.holding = id || "stream"; this.speakingId = id || null; }
+  release() { if (!this.holding) return; this.holding = null; if (!this.speaking()) this.spoken(); }
   speaking() { return !!this.src?.speech.length; }
   // The last of his words went out: tell whoever waits, and stop the player if the music is off too.
   spoken() {
+    if (this.holding) return;
     const id = this.speakingId; this.speakingId = null;
     setTimeout(() => { this.onSpoken?.(id); this.apply(); }, 300).unref?.();
   }
