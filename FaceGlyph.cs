@@ -12,8 +12,12 @@ using System.Windows.Forms;
 
 sealed class FaceGlyph : Form {
   public event Action Clicked, DragStarted, MenuWanted;
+  // A click outside the face (on a toast the page drew into the frame): the point in frame px, from the top-left.
+  public event Action<Point> ClickedAt;
   Bitmap frame;
-  Point downAt; bool down;
+  // The face's own box in the frame (frame px). Empty: the whole frame is the face (older pages, face only).
+  Rectangle hot = Rectangle.Empty;
+  Point downAt, downIn; bool down, downOnFace;
   public bool HasFrame { get { return frame != null; } }
 
   public FaceGlyph() {
@@ -40,7 +44,9 @@ sealed class FaceGlyph : Form {
   public void Create() { using (new DpiScope()) CreateHandle(); }
 
   // A new frame (PNG bytes), its bottom-right corner at `br` on screen (physical px).
-  public void SetFrame(byte[] png, Point br) {
+  public void SetFrame(byte[] png, Point br) { SetFrame(png, br, Rectangle.Empty); }
+  public void SetFrame(byte[] png, Point br, Rectangle face) {
+    hot = face;
     Bitmap next;
     using (var ms = new MemoryStream(png)) using (var raw = new Bitmap(ms)) {
       next = new Bitmap(raw.Width, raw.Height, PixelFormat.Format32bppArgb);
@@ -54,7 +60,15 @@ sealed class FaceGlyph : Form {
 
   Point lastBr;
   // The top-left of what the face shows on screen (physical px), for placing the chat and quick bar next to it.
-  public Rectangle Box { get { return frame != null ? new Rectangle(lastBr.X - frame.Width, lastBr.Y - frame.Height, frame.Width, frame.Height) : Rectangle.Empty; } }
+  // With a toast drawn beside the face, still just the face's own box.
+  public Rectangle Box {
+    get {
+      if (frame == null) return Rectangle.Empty;
+      int left = lastBr.X - frame.Width, top = lastBr.Y - frame.Height;
+      return hot.IsEmpty ? new Rectangle(left, top, frame.Width, frame.Height) : new Rectangle(left + hot.X, top + hot.Y, hot.Width, hot.Height);
+    }
+  }
+  bool OnFace(Point inFrame) { return hot.IsEmpty || hot.Contains(inFrame); }
   void Paint(Point br) {
     if (!IsHandleCreated || frame == null) return;
     lastBr = br;
@@ -78,19 +92,25 @@ sealed class FaceGlyph : Form {
   public void ShowGlyph() { if (Visible) return; using (new DpiScope()) Show(); Paint(lastBr); }
 
   // Click: the chat. Press and move 4 px: drag. Right-click: the menu. (The same as the page's face did.)
+  // On a toast drawn beside the face: a click goes back to the page (ClickedAt), and it never drags.
   protected override void OnMouseDown(MouseEventArgs e) {
     base.OnMouseDown(e);
-    if (e.Button == MouseButtons.Left) { down = true; downAt = Control.MousePosition; }
+    if (e.Button == MouseButtons.Left) { down = true; downAt = Control.MousePosition; downIn = e.Location; downOnFace = OnFace(e.Location); }
   }
   protected override void OnMouseMove(MouseEventArgs e) {
     base.OnMouseMove(e);
-    if (!down) return;
+    Cursor = OnFace(e.Location) ? Cursors.Hand : Cursors.Default;
+    if (!down || !downOnFace) return;
     var p = Control.MousePosition;
     if (Math.Abs(p.X - downAt.X) + Math.Abs(p.Y - downAt.Y) > 4) { down = false; Capture = false; var h = DragStarted; if (h != null) h(); }
   }
   protected override void OnMouseUp(MouseEventArgs e) {
     base.OnMouseUp(e);
-    if (e.Button == MouseButtons.Left && down) { down = false; var h = Clicked; if (h != null) h(); }
+    if (e.Button == MouseButtons.Left && down) {
+      down = false;
+      if (downOnFace) { var h = Clicked; if (h != null) h(); }
+      else { var h = ClickedAt; if (h != null) h(downIn); }
+    }
     else if (e.Button == MouseButtons.Right) { var h = MenuWanted; if (h != null) h(); }
   }
   protected override void Dispose(bool disposing) { if (disposing && frame != null) { frame.Dispose(); frame = null; } base.Dispose(disposing); }

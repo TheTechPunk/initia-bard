@@ -29,6 +29,7 @@ public class FacePrefs {
   public int right = -1, bottom = -1;           // the face's bottom-right corner on screen, physical px (-1: default)
   public int chatX = -1, chatY = -1, chatW = 0, chatH = 0;
   public bool chatPinned;
+  public bool classicToasts;                    // true: the toasts in the page's own window again (before 2.1.15x)
   public string pbExe, codexExe;                // remembered while they run, for the pre-flight's Fix buttons
   public static string File { get { return Path.Combine(Setup.Home, "face.json"); } }
   public static FacePrefs Load() {
@@ -49,6 +50,8 @@ partial class BardApp {
   // The face itself, drawn by Bard with true transparency (FaceGlyph.cs) from the page's frames. Older Initia pages
   // never send a frame, and then the page draws the face in its own (clipped) window as before.
   FaceGlyph glyph; float glyphX, glyphY; bool glyphReady;
+  Rectangle glyphHot = Rectangle.Empty;
+  float glyphScale = 1f; // screen px per CSS px of the last frame (for mapping a toast click back to the page)
   Hotkeys hotkeys; bool hkQuick, hkUndo;
   readonly System.Windows.Forms.Timer faceTimer = new System.Windows.Forms.Timer { Interval = 400 };
   readonly System.Windows.Forms.Timer dragTimer = new System.Windows.Forms.Timer { Interval = 10 };
@@ -105,6 +108,8 @@ partial class BardApp {
     glyph.Clicked += delegate { if (chatWin != null && chatWin.Visible && chatWin.ContainsFocus) HideChat(); else ShowChat(); };
     glyph.DragStarted += delegate { BeginDrag(); };
     glyph.MenuWanted += delegate { ShowFaceMenu(); };
+    // A click on a toast the page drew into the frame: back to the page, in CSS px from the frame's top-left.
+    glyph.ClickedAt += (p) => { if (faceWin != null) faceWin.Post(Initia.D("t", "glyphClick", "x", p.X / glyphScale, "y", p.Y / glyphScale)); };
     await faceWin.Start(profile);
     await quickWin.Start(profile);
     await chatWin.Start(profile);
@@ -220,6 +225,15 @@ partial class BardApp {
     if (png.Length == 0 || png.Length > 2 * 1024 * 1024) return;
     float sc = Num(m, "scale"); if (sc >= 0.5f && sc <= 4f) faceScale = sc;
     glyphX = Num(m, "x"); glyphY = Num(m, "y");
+    glyphScale = faceScale > 0 ? faceScale : faceWin.DpiScale;
+    // The face's own box in the frame (CSS px), when the page drew a toast beside it.
+    var hot = Rectangle.Empty;
+    var fd = m.ContainsKey("face") ? m["face"] as Dictionary<string, object> : null;
+    if (fd != null) {
+      float s = glyphScale;
+      hot = Rectangle.Round(new RectangleF(Num(fd, "x") * s, Num(fd, "y") * s, Num(fd, "w") * s, Num(fd, "h") * s));
+    }
+    glyphHot = hot;
     bool first = !glyphReady; glyphReady = true;
     try { PlaceGlyph(dragging ? DragAnchor() : FaceAnchor(), png); } catch (Exception e) { Log("Lore's face: frame failed: " + e.Message); }
     if (first) { Log("Lore's face: drawn by Bard with true transparency."); ReshapeFace(); }
@@ -229,7 +243,7 @@ partial class BardApp {
     if (glyph == null || !glyphReady) return;
     float s = faceScale > 0 ? faceScale : (faceWin != null ? faceWin.DpiScale : 1f);
     var br = new Point(a.X - (int)Math.Round(glyphX * s), a.Y - (int)Math.Round(glyphY * s));
-    if (png != null) glyph.SetFrame(png, br); else glyph.MoveTo(br);
+    if (png != null) glyph.SetFrame(png, br, glyphHot); else glyph.MoveTo(br);
     bool show = faceWin != null && faceWin.Visible && glyph.HasFrame;
     if (show) glyph.ShowGlyph(); else if (glyph.Visible) glyph.Hide();
   }
@@ -356,6 +370,7 @@ partial class BardApp {
     menu.Items.Add(new ToolStripSeparator());
     menu.Items.Add("Hide for 30 minutes", null, delegate { hiddenUntil = DateTime.Now.AddMinutes(30); if (faceWin != null) faceWin.Hide(); });
     menu.Items.Add("Open Lore in Initia", null, delegate { RunFix("open:lore"); });
+    menu.Items.Add(new ToolStripMenuItem("Classic toasts", null, delegate { facePrefs.classicToasts = !facePrefs.classicToasts; facePrefs.Save(); lastFaceState = null; PushFace(true); }) { Checked = facePrefs.classicToasts });
     menu.Items.Add("Turn off Lore's face", null, delegate { facePrefs.on = false; facePrefs.Save(); faceItem.Checked = false; StopFace(); });
     menu.Closed += delegate { RestoreFocus(); var t = new System.Windows.Forms.Timer { Interval = 5000 }; t.Tick += delegate { t.Stop(); t.Dispose(); menu.Dispose(); }; t.Start(); };
     menu.Show(Cursor.Position);
@@ -426,6 +441,7 @@ partial class BardApp {
     if (lore != null) { lore["talking"] = Talking; lore["heard"] = EarsFace() == "listening" ? earsHeard : null; }
     s["fg"] = fgApp;
     s["nativeFace"] = true; // Bard draws the face (FaceGlyph.cs); the page sends frames
+    s["glyphPill"] = !facePrefs.classicToasts; // and the toasts too, drawn into the same frame (clicks come back as glyphClick)
     s["pinned"] = chatWin != null && chatWin.TopMost;
     // For the face's look (faces.js): chat open = he looks up at it. (A chat ask in flight is lore.face "thinking".)
     s["chat"] = chatWin != null && chatWin.Visible;
