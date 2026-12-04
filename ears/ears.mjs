@@ -25,7 +25,7 @@ import { DeckLink } from "./deck.mjs";
 import { MicEar, MicLink, makeSpotter, opusEncoder, readMicConfig, hotwordsText, backupClip, pruneBackups } from "./mic.mjs";
 import { fileURLToPath } from "node:url";
 
-export const VERSION = "1.7.6";
+export const VERSION = "1.7.7";
 const BASE = (process.env.INITIA_URL || "https://app.initia-ds.com").replace(/\/+$/, "");
 const KEY = process.env.INITIA_KEY || "";
 const DIR = process.env.EARS_DIR || join(process.env.LOCALAPPDATA || process.cwd(), "InitiaBard", "ears-data");
@@ -89,7 +89,7 @@ function earHooks(holder, where) {
     // "Hey Lore" and a pause: the ready beep, from here (no round trip), and the clip stays open for the order.
     onReady: () => { const ok = readyBeepNow(); log(ok ? "Ready beep" + (MIC.cfg.beepLocal ? " (headset)" : "") : "Ready (no beep: not in a voice channel)"); deck.state({ face: "listening" }); },
     // A Stream Deck window (tap to talk, or Mark's note) closed with nothing said.
-    onExpire: (p) => { log(p.note ? "Note window closed (nothing said)" : "Tap to talk: nothing said"); deck.state({ face: "ready" }); },
+    onExpire: (p) => { log(p.note ? "Note window closed (nothing said)" : p.cloud ? "Hey Lore (heard by Initia): no order came" : "Tap to talk: nothing said"); deck.state({ face: "ready" }); },
     // The sentence is over. With "Hey Lore" in it, cut the clip now (instead of after a second of silence) and send
     // the local words with it, so Initia can act before the cloud transcript is back. "Processing." plays from here
     // too, when we've already heard it once (Initia then doesn't say it again).
@@ -244,6 +244,13 @@ function onInitia(m) {
   if (m.t === "music") { music.set(m); return report(); }
   if (m.t === "say") { say(m).catch((e) => { log("Couldn't speak:", e.message); toInitia({ t: "said", id: m.id || null, ok: false, error: String(e.message).slice(0, 200) }); }); return; }
   if (m.t === "names") { useNames(m.list); return; }
+  // Initia's cloud transcript heard a bare "Hey Lore" the PC missed: listen now (cyan face), next sentence = the order.
+  if (m.t === "listen") {
+    const ear = directorEar();
+    if (ear && !ear.primed) { ear.prime({ ms: Math.min(20_000, Number(m.ms) || 12_000), cloud: true }); log("Initia heard Hey Lore: listening for the order"); }
+    deck.state({ face: "listening" });
+    return;
+  }
   if (m.t === "hush") { const had = music.hush(); log(had ? "Lore stopped talking (hush)" : "Hush: Lore wasn't talking"); return report(); }
 }
 
