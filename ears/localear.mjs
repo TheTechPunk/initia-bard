@@ -105,11 +105,12 @@ export class LocalEar {
   // The Stream Deck (Lore Local API, deck.mjs): a tap on the Lore key primes the ear as if "Hey Lore" had been said, so
   // the next sentence (within ms) is the order. note: the Mark key; the next sentence (within ms) is a spoken note,
   // never an order. Nothing said in time: the window closes quietly (onExpire), with no bare "Hey Lore" sent.
-  prime({ ms = PRIMED_MS, note = false } = {}) {
+  // cloud: Initia heard a bare "Hey Lore" this PC missed (ears 1.7.7): same window, the face shows it.
+  prime({ ms = PRIMED_MS, note = false, cloud = false } = {}) {
     const t = this.now();
     // Talking already when the Mark key is pressed: that sentence is the note.
     if (note && this.lastAudio && this.text) { this.noteNow = true; return; }
-    this.primed = { at: t, startedAt: t, endedAt: t, tap: true, note, ms };
+    this.primed = { at: t, startedAt: t, endedAt: t, tap: true, note, ms, cloud };
   }
   // The keyword spotter heard "Hey Lore" in this sentence (mic.mjs): it counts as woken whatever the words say.
   spotted() {
