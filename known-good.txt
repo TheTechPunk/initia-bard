@@ -1,0 +1,3 @@
+# Known-good versions to roll back to: Actions › "Roll back to a known-good version" (see .github/workflows/rollback.yml).
+# name     commit                                     what was live
+lore-2.1 e9c0c08fa4c33f0a6b8eefc1567c088b008d1b92 Lore Desktop 2.0.119, Initia Bard 2.1.219, ears 1.11.0; Initia server at initia lore-2.1 (611aaf7). Director, 2026-12-04.

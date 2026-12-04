@@ -1,0 +1,80 @@
+# One-click rollback (Director, 2026-12-04): Actions › "Roll back to a known-good version" › Run workflow.
+# known-good.txt names the versions to go back to (lore-2.1, ...); a push that adds a line there also tags it.
+# Rolling back puts that version's files back on main as one new commit, keeping .github as it is on main.
+# Nothing is force-pushed: undo a rollback by reverting its commit. Leave "dry_run" ticked to only see the diff.
+# After the commit it runs release.yml, which builds that code with new, higher build numbers and publishes it:
+# installed Lore Desktop and Initia Bard update to it like any update (tray › Check for updates for right away),
+# and the ears follow the release.
+name: Roll back to a known-good version
+on:
+  push:
+    branches: [main]
+    paths: [known-good.txt]
+  workflow_dispatch:
+    inputs:
+      to:
+        description: Known-good version (a name from known-good.txt, a tag or a commit)
+        default: lore-2.1
+        required: true
+      dry_run:
+        description: Only show what would change (untick to really roll back)
+        type: boolean
+        default: true
+permissions:
+  contents: write
+  actions: write
+jobs:
+  tag:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Tag each known-good version
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          grep -v '^#' known-good.txt | while read -r name sha rest; do
+            [ -n "$name" ] || continue
+            if git rev-parse -q --verify "refs/tags/$name" >/dev/null; then echo "$name already tagged"; continue; fi
+            git tag -a "$name" "$sha" -m "$name: $rest" && git push origin "refs/tags/$name" && echo "::notice::Tagged $name at ${sha:0:7}"
+          done
+  rollback:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Put that version's files back on main
+        env:
+          TO: ${{ inputs.to }}
+        run: |
+          git fetch --tags --force
+          sha=$(grep -v '^#' known-good.txt | awk -v n="$TO" '$1 == n { print $2 }')
+          [ -n "$sha" ] || sha="$TO"
+          git rev-parse --verify "$sha^{commit}" >/dev/null || { echo "::error::Don't know $TO"; exit 1; }
+          echo "TARGET=$(git rev-parse --short "$sha")" >> "$GITHUB_ENV"
+          git rm -r -q .
+          git checkout "$sha" -- . && git checkout HEAD -- .github known-good.txt
+          git add -A
+          echo "Rolling back to $TO ($(git rev-parse --short "$sha")). Changes against main:"
+          git diff --cached --stat HEAD | tail -60
+          if git diff --cached --quiet HEAD; then echo "main already matches $TO."; echo "SAME=1" >> "$GITHUB_ENV"; fi
+      - name: Commit and push
+        if: ${{ !inputs.dry_run && env.SAME != '1' }}
+        env:
+          TO: ${{ inputs.to }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git commit -q -m "Roll back to $TO ($TARGET), run by ${{ github.actor }}"
+          git push origin HEAD:main
+          echo "::notice::main now matches $TO. Undo: revert commit $(git rev-parse --short HEAD)."
+      - name: Build and publish it (release.yml)
+        if: ${{ !inputs.dry_run && env.SAME != '1' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run release.yml --ref main --repo "$GITHUB_REPOSITORY"
