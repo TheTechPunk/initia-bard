@@ -394,6 +394,7 @@ partial class BardApp {
     if ((DateTime.Now - lastProcScan).TotalSeconds >= 5) { lastProcScan = DateTime.Now; ScanProcesses(); }
     if ((DateTime.Now - lastTopmost).TotalSeconds >= 3) { lastTopmost = DateTime.Now; faceWin.KeepOnTop(); if (glyph != null) glyph.KeepOnTop(); }
     if (glyph != null && glyphReady && !dragging) { bool show = faceWin.Visible; if (show && !glyph.Visible) glyph.ShowGlyph(); else if (!show && glyph.Visible) glyph.Hide(); }
+    Mic.SetFaceUp(faceWin.Visible);
     PushFace(false);
     if ((DateTime.Now - lastPresence).TotalSeconds >= 30) { lastPresence = DateTime.Now; var _ = Presence(); }
   }
