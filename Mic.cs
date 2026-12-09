@@ -63,10 +63,14 @@ public static class Mic {
   }
 
   // Start or stop the pipe to match the settings, and tell the ears.
+  // Table display (Table.cs): this PC hears the room, not the Director, so the local mic never runs here.
+  public static volatile bool Blocked;
+  public static bool On { get { return Settings.on && !Blocked; } }
   public static void Apply() {
     var cfg = Settings;
-    if (cfg.on && !serving) StartServer();
-    else if (!cfg.on && serving) StopServer();
+    bool on = cfg.on && !Blocked;
+    if (on && !serving) StartServer();
+    else if (!on && serving) StopServer();
     WriteEarsFile();
   }
   // For the supervisor (module "mic"): the pipe thread is alive, and a full stop before it starts again.
@@ -83,8 +87,8 @@ public static class Mic {
     try {
       Directory.CreateDirectory(Ears.DataDir);
       var o = new Dictionary<string, object> {
-        { "on", cfg.on && pipeName != null }, { "pipe", cfg.on && pipeName != null ? @"\\.\pipe\" + pipeName : null },
-        { "beepLocal", cfg.beepLocal }, { "backup", cfg.backup }, { "recordMuted", cfg.recordMuted }, { "desk", cfg.desk && faceUp }, { "at", DateTime.UtcNow.ToString("o") },
+        { "on", cfg.on && !Blocked && pipeName != null }, { "pipe", cfg.on && !Blocked && pipeName != null ? @"\\.\pipe\" + pipeName : null },
+        { "beepLocal", cfg.beepLocal }, { "backup", cfg.backup }, { "recordMuted", cfg.recordMuted }, { "desk", cfg.desk && faceUp && !Blocked }, { "at", DateTime.UtcNow.ToString("o") },
       };
       File.WriteAllText(EarsFile, new JavaScriptSerializer().Serialize(o), new UTF8Encoding(false));
     } catch { }

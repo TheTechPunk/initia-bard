@@ -78,7 +78,7 @@ partial class BardApp {
 
   // ---- on and off ----
   async void StartFace() {
-    if (faceWin != null || faceStarting || initia == null) return;
+    if (faceWin != null || faceStarting || initia == null || TableMode) return;
     faceStarting = true;
     try {
       string why = WebView2Setup.Prepare();

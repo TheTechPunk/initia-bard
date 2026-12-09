@@ -86,6 +86,7 @@ partial class BardApp : ApplicationContext {
   public BardApp(bool forceSetup, bool updated, bool installed) {
     justUpdated = updated;
     settings = Setup.Load();
+    Mic.Blocked = settings.table; // Table.cs: before AddMicMenu starts the mic
     PocketBard.Log = Log;
     Log(Brand.Name + " " + Brand.LabelAndVersion + " started" + (Installer.RunningInstalled ? " (installed)." : " from " + Installer.Self + "."));
     // Installed: keep Settings › Apps showing the version that runs now (it changes with every self-update).
@@ -154,6 +155,7 @@ partial class BardApp : ApplicationContext {
       undoItem.ShortcutKeyDisplayString = FaceOn && hkUndo ? "Ctrl+Alt+Z" : null;
       muteItem.Checked = LorePaused;
     };
+    TableMenu(menu, askItem, undoItem); // Table.cs: a table display hides the Director's chat, ask and undo
     tray.ContextMenuStrip = menu;
     tray.DoubleClick += delegate { OpenSetup(); };
     SetIcon("grey", Brand.Name + ": starting");
@@ -242,13 +244,14 @@ partial class BardApp : ApplicationContext {
 
   void Begin() {
     settings = Setup.Load();
+    Mic.Blocked = settings.table;
     initia = new Initia(settings.url, Setup.Unprotect(settings.deviceKey));
     // The splash (Splash.cs) waits for these; each reports in as the supervisor sees it come up (Supervise.cs),
     // and it closes after 15 s regardless.
     Splash.Expect("initia"); Splash.Expect("pb"); Splash.Expect("ears");
-    if (settings.localApi || (facePrefs != null && facePrefs.on)) Splash.Expect("api");
-    if (facePrefs != null && facePrefs.on) Splash.Expect("face");
-    if (Mic.Settings.on) Splash.Expect("mic");
+    if (settings.localApi || (facePrefs != null && facePrefs.on && !TableMode)) Splash.Expect("api");
+    if (facePrefs != null && facePrefs.on && !TableMode) Splash.Expect("face");
+    if (Mic.On) Splash.Expect("mic");
     timer.Start();
     updateTimer.Start();
     StartPush(); // Push.cs: cues the moment they're queued; the 2 s poll above stays as the fallback
@@ -285,6 +288,7 @@ partial class BardApp : ApplicationContext {
       if (list != "" && (list != sentScenes || (DateTime.Now - lastScenes).TotalMinutes >= 10)) { body["scenes"] = PocketBard.SceneList.ToList(); sentScenes = list; lastScenes = DateTime.Now; }
       if (kicked) nudgeToPoll = nudgeSw.ElapsedMilliseconds;
       var r = await initia.Poll(body);
+      if (SyncTableRole(r)) return; // Table.cs: Initia changed this PC's role; restarting into it
       if (failures > 0) timer.Interval = Math.Max(1, settings.pollSeconds) * 1000;
       failures = 0; warnedOffline = false;
       Splash.Step("initia", true);
@@ -299,7 +303,7 @@ partial class BardApp : ApplicationContext {
       var cmod = r.ContainsKey("codexMod") ? r["codexMod"] as Dictionary<string, object> : null;
       if (cmod != null) await UpdateCodexMod(cmod);
       string what = now == null || !now.running ? "Pocket Bard closed" : (now.scene ?? "nothing playing") + (now.state != null ? " · " + now.state : "");
-      SetIcon(hwnd == 0 ? "amber" : "green", Brand.Name + ": connected · " + what);
+      SetIcon(hwnd == 0 ? "amber" : "green", Brand.Name + (TableMode ? " (table display)" : "") + ": connected · " + what);
       if (justUpdated) { justUpdated = false; Updater.Cleanup(); }
       var flush = Reports.Flush(initia); // queued error reports, in the background
       if ((DateTime.Now - lastDiag).TotalSeconds >= 5) { lastDiag = DateTime.Now; var _d = Diag.Flush(initia); } // live diagnostics
