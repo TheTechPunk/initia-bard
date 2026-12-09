@@ -17,6 +17,15 @@ namespace LoreDesktop.Tests {
       Assert.False(s.localApi);
       Assert.Equal(d.portraitsDir, s.portraitsDir);
       Assert.False(s.installDeclined);
+      Assert.False(s.table);
+    }
+
+    [Fact]
+    public void Table_display_survives_a_save_and_load() {
+      using (new TempHome()) {
+        var s = Setup.Load(); s.table = true; Setup.Save(s);
+        Assert.True(Setup.Load().table);
+      }
     }
 
     [Fact]

@@ -104,7 +104,7 @@ partial class BardApp {
   }
 
   string FaceCheck() {
-    if (facePrefs == null || !facePrefs.on) return Supervisor.Off;
+    if (TableMode || facePrefs == null || !facePrefs.on) return Supervisor.Off;
     if (faceStarting) return null;
     if (faceWin == null || faceWin.IsDisposed) return "the face isn't open";
     if (faceWin.PageReady) { faceNotReadySince = DateTime.MinValue; Supervisor.Note("face", faceWin.Crashes > 0 ? "page crashed " + faceWin.Crashes + "x, reloaded" : null); return null; }
@@ -114,7 +114,7 @@ partial class BardApp {
   }
 
   string MicCheck() {
-    if (!Mic.Settings.on) return Supervisor.Off;
+    if (!Mic.On) return Supervisor.Off;
     Supervisor.Note("mic", Mic.Status);
     if (!Mic.Alive) return "the mic pipe isn't running";
     if (Mic.Status.StartsWith("error")) return Mic.Status;
