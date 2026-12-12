@@ -1,9 +1,10 @@
-// Installing Initia Bard (the Lore desktop app) properly, for the current Windows user only (no admin rights):
-//   - the exe goes to %LOCALAPPDATA%\Programs\Initia Bard\InitiaBard.exe (a folder the user owns, so it can still
+// Installing Lore Desktop properly, for the current Windows user only (no admin rights):
+//   - the exe goes to %LOCALAPPDATA%\Programs\Lore Desktop\Lore.exe (a folder the user owns, so it can still
 //     update itself in place, Updater.cs),
-//   - a Start menu shortcut and (optionally) a desktop shortcut named "Lore (Initia Bard)",
-//   - "Start with Windows" (HKCU Run Brand.Name) pointing at the installed copy,
-//   - an entry in Settings › Apps (HKCU ...\Uninstall\InitiaBard) whose Uninstall runs "InitiaBard.exe --uninstall",
+//   - a Start menu shortcut and (optionally) a desktop shortcut named "Lore Desktop",
+//   - "Start with Windows" (HKCU Run Brand.RunValue) pointing at the installed copy,
+//   - an entry in Settings › Apps (HKCU ...\Uninstall\LoreDesktop) whose Uninstall runs "Lore.exe --uninstall",
+//   - retired Lore Desktop 1.0 (Initia Bard) removed if it is still installed (Handover.RetireInitiaBard),
 //   - Lore's face switched on (face.json), unless the Director unticks it.
 // Settings, pairing, Lore's ears and logs stay in %LOCALAPPDATA%\InitiaBard as before; uninstalling keeps them
 // unless "also delete settings" is ticked. The Java Access Bridge setting is left alone (Setup › Turn off undoes it).
@@ -54,11 +55,9 @@ public static class Installer {
     Link(DesktopLink, c.desktop);
     Register();
     Setup.SetAutostart(c.autostart, Exe);
-    if (Brand.IsLore) {
-      // Lore Desktop takes over Start with Windows from Initia Bard (remembered, so uninstalling gives it back).
-      if (c.autostart) Handover.TakeStartup();
-      try { ConfigTransfer.RegisterFileType(Exe); } catch (Exception e) { BardApp.Log("Couldn't register .loreconfig: " + e.Message); }
-    }
+    // Lore Desktop replaces retired 1.0 (Initia Bard): its install, shortcuts and Start with Windows go.
+    Handover.RetireInitiaBard();
+    try { ConfigTransfer.RegisterFileType(Exe); } catch (Exception e) { BardApp.Log("Couldn't register .loreconfig: " + e.Message); }
     var fp = FacePrefs.Load(); fp.on = c.face; fp.Save();
     BardApp.Log("Installed " + Initia.Version + " to " + Dir + (c.startMenu ? ", Start menu" : "") + (c.desktop ? ", desktop" : "") + (c.autostart ? ", starts with Windows" : "") + (c.face ? ", face on" : "") + ".");
   }
@@ -92,7 +91,7 @@ public static class Installer {
     try { if (File.Exists(StartMenuLink)) File.Delete(StartMenuLink); } catch { }
     try { if (File.Exists(DesktopLink)) File.Delete(DesktopLink); } catch { }
     try { Setup.SetAutostart(false, null); } catch { }
-    if (Brand.IsLore) { ConfigTransfer.UnregisterFileType(); Handover.GiveBackStartup(); }
+    ConfigTransfer.UnregisterFileType();
     try { Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, false); } catch { }
     string cmd = "ping -n 3 127.0.0.1 >nul & rmdir /s /q \"" + Dir + "\"";
     if (removeData) cmd += " & rmdir /s /q \"" + Setup.Home + "\"";
@@ -231,43 +230,54 @@ class UninstallForm : Form {
   }
 }
 
-// Lore Desktop and Initia Bard: which one starts with Windows, and going back (handover.json in the shared folder).
+// Lore Desktop 1.0 (Initia Bard, InitiaBard.exe) was retired 2026-12-12 (Director's sprawl check). Lore Desktop takes
+// over Start with Windows from it and removes an old 1.0 install it finds: program folder, shortcuts, Settings › Apps
+// entry, Start with Windows. The shared settings folder (%LOCALAPPDATA%\InitiaBard) is Lore's own and stays.
 public static class Handover {
   const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+  const string OldUninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\InitiaBard";
+  static string Lad { get { return Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData); } }
+  static string OldDir { get { return Path.Combine(Lad, "Programs", "Initia Bard"); } }
   static string File_ { get { return Path.Combine(Setup.Home, "handover.json"); } }
+  // The installed 1.0 exe, or null. (Welcome.cs: "Welcome back, sir." on a PC 1.0 had set up.)
   public static string InitiaBardExe {
     get {
-      string p = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Initia Bard", "InitiaBard.exe");
+      string p = Path.Combine(OldDir, "InitiaBard.exe");
       if (File.Exists(p)) return p;
       string saved = Saved(); if (saved != null) { saved = saved.Trim('"'); if (File.Exists(saved)) return saved; }
       return null;
     }
   }
   static string Saved() { try { return File.Exists(File_) ? File.ReadAllText(File_).Trim() : null; } catch { return null; } }
-  // Initia Bard's Run value moves into handover.json, so it doesn't start too.
+  // 1.0 stops starting with Windows.
   public static void TakeStartup() {
     using (var k = Registry.CurrentUser.CreateSubKey(RunKey)) {
       var v = k.GetValue(Brand.OtherRunValue) as string;
       if (v == null) return;
-      Directory.CreateDirectory(Setup.Home);
-      File.WriteAllText(File_, v);
       k.DeleteValue(Brand.OtherRunValue);
       BardApp.Log("Start with Windows moved from " + Brand.OldApp + " (" + v + ").");
     }
   }
-  public static void GiveBackStartup() {
-    string v = Saved();
-    if (v == null) return;
-    using (var k = Registry.CurrentUser.CreateSubKey(RunKey)) k.SetValue(Brand.OtherRunValue, v);
-    try { File.Delete(File_); } catch { }
-  }
-  // "Go back to Initia Bard": it starts with Windows again and runs now; Lore Desktop stops starting with Windows.
-  public static bool BackToInitiaBard() {
-    string exe = InitiaBardExe;
-    if (exe == null) { MessageBox.Show(Brand.OldApp + " isn't installed on this PC. Download InitiaBard.exe from github.com/TheTechPunk/initia-bard and run it.", Brand.Name); return false; }
-    if (Saved() == null) { Directory.CreateDirectory(Setup.Home); File.WriteAllText(File_, "\"" + exe + "\""); }
-    GiveBackStartup();
-    Setup.SetAutostart(false, null);
-    return true;
+  // Removes what 1.0's installer added. Safe to call on every start: it does nothing once 1.0 is gone, and nothing
+  // while 1.0 is running. Returns what it removed (for the log and the build check), or null.
+  public static string RetireInitiaBard() {
+    try {
+      if (Process.GetProcessesByName("InitiaBard").Length > 0) return null;
+      // Never the folder this copy runs from.
+      if (Installer.Self.StartsWith(OldDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return null;
+      var gone = new System.Collections.Generic.List<string>();
+      try { TakeStartup(); } catch { }
+      try { if (File.Exists(File_)) { File.Delete(File_); gone.Add("handover.json"); } } catch { }
+      try { using (var k = Registry.CurrentUser.OpenSubKey(OldUninstallKey)) if (k != null) gone.Add("Settings › Apps entry"); Registry.CurrentUser.DeleteSubKeyTree(OldUninstallKey, false); } catch { }
+      foreach (var lnk in new[] {
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Lore (Initia Bard).lnk"),
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Lore (Initia Bard).lnk") })
+        try { if (File.Exists(lnk)) { File.Delete(lnk); gone.Add(Path.GetFileName(lnk)); } } catch { }
+      try { if (Directory.Exists(OldDir)) { Directory.Delete(OldDir, true); gone.Add(OldDir); } } catch (Exception e) { BardApp.Log("Couldn't remove " + OldDir + ": " + e.Message); }
+      if (gone.Count == 0) return null;
+      string what = string.Join(", ", gone);
+      BardApp.Log("Retired " + Brand.OldApp + ": removed " + what + ".");
+      return what;
+    } catch (Exception e) { BardApp.Log("Retiring " + Brand.OldApp + " failed: " + e.Message); return null; }
   }
 }

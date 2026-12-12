@@ -12,7 +12,7 @@ public class InitiaException : Exception { public int Status; public InitiaExcep
 
 public class Initia {
   readonly string baseUrl; readonly string key;
-  public static readonly string Version = Brand.Version; // the build number comes from build.cmd (BARD_BUILD)
+  public static readonly string Version = Brand.Version; // the build number comes from the release build (LoreBuild)
   static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 16 * 1024 * 1024 };
   static Initia() { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; }
   public Initia(string url, string deviceKey) { baseUrl = url.TrimEnd('/'); key = deviceKey; }
@@ -71,8 +71,8 @@ public class Initia {
   public Task<Dictionary<string, object>> UndoLast() { return SendAsync("POST", "/bard/lore/undo-last", D("source", "deck")); }
 
   public Task<Dictionary<string, object>> UpdateInfo() { return SendAsync("GET", "/bard/update", null); }
-  // Streams the new InitiaBard.exe to a file (no JSON on success).
-  public Task DownloadUpdate(string file) { return Download("/bard/update/exe", file, "a program file"); }
+  // Streams the new Lore.exe to a file (no JSON on success).
+  public Task DownloadUpdate(string file) { return Download("/bard/update/exe?file=" + Brand.ExeFile, file, "a program file"); }
   // A portrait the Director chose in Lore (Initia's src/portraits.js).
   public Task DownloadPortrait(string path, string file) { return Download(path, file, "an image"); }
   // The Initia Codex mod's newest Main.lua (CodexMod.cs), and how installing it went.

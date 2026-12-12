@@ -11,8 +11,7 @@
 // All three are hidden from screen capture (SetWindowDisplayAffinity, Windows 10 2004+) and are per-monitor DPI
 // aware, so the face is sharp at 125-200 % even though the rest of Initia Bard is not.
 //
-// WebView2: the SDK's two .NET DLLs and WebView2Loader.dll are embedded in the exe (build.cmd fetches the NuGet
-// package) and written to %LOCALAPPDATA%\InitiaBard\wv2\<build>\ on first use. The WebView2 Runtime itself ships with
+// WebView2: the managed SDK comes from NuGet inside the single file; WebView2Loader.dll is embedded in the exe and written to %LOCALAPPDATA%\InitiaBard\wv2\<build>\ on first use. The WebView2 Runtime itself ships with
 // Windows 10 and 11. Its profile lives in %LOCALAPPDATA%\InitiaBard\face-profile.
 using System;
 using System.Collections.Generic;
@@ -32,12 +31,8 @@ public static class WebView2Setup {
   public const string SdkVersion = "1.0.2903.40";
   static string dir; static bool hooked;
   public static string Dir { get { return dir; } }
-#if LORE_DESKTOP
   // .NET 8: the managed WebView2 DLLs come from NuGet inside the single file; only the native loader is written out.
   static readonly string[] Files = { "WebView2Loader.dll" };
-#else
-  static readonly string[] Files = { "Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll", "WebView2Loader.dll" };
-#endif
 
   // Writes the embedded DLLs (once per build) and lets .NET find them. Returns null, or why it couldn't.
   public static string Prepare() {

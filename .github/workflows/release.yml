@@ -1,6 +1,8 @@
-# Builds InitiaBard.exe on Windows and publishes it, with version.json (build number, size, SHA-256), as the
-# "initia-bard-latest" release whenever main changes. Installed copies update themselves from that release.
-# Build numbers continue from the old private repository (its last was 20), hence the +100.
+# Builds Lore Desktop (Lore.exe, .NET 8, desktop/LoreDesktop.csproj), Lore's ears (LoreEars.zip) and the Stream Deck
+# plugin on Windows and publishes them, with version.json (build, size, SHA-256, ears), as the "lore-desktop-latest"
+# release whenever main changes. Installed copies update themselves (and their ears) from that release.
+# Lore Desktop 1.0 (InitiaBard.exe, .NET Framework) was retired 2026-12-12 (Director's sprawl check): its frozen
+# "initia-bard-latest" release is left as it was and nothing builds it any more.
 name: Release
 on:
   push:
@@ -8,178 +10,6 @@ on:
 permissions:
   contents: write
 jobs:
-  build:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Lore label (v2.2a, v2.2b, ...)
-        shell: bash
-        run: |
-          git fetch --tags --force --quiet
-          label=$(bash tools/lore-label.sh)
-          [ "$GITHUB_REF" = refs/heads/main ] || label="$label-dev"
-          echo "LORE_LABEL=$label" >> "$GITHUB_ENV"; echo "Label: $label"
-      - name: Build number
-        shell: bash
-        run: echo "BARD_BUILD=$((GITHUB_RUN_NUMBER + 100))" >> "$GITHUB_ENV"
-      - name: Build
-        shell: cmd
-        run: build.cmd
-      # Lore's ears (ears/, Ears.cs): the table recorder, shipped as LoreEars.zip with its own node.exe.
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Build Lore's ears
-        shell: bash
-        run: |
-          cd ears
-          npm ci --omit=dev --no-audit --no-fund
-          # Windows 11 has its own onnxruntime.dll (1.17) that wins over sherpa-onnx's 1.28 even when ours sits next to
-          # node.exe (ears 1.7.2 on the Director's PC: "requested API version [28] ... Current ORT Version is: 1.17.1").
-          # So ours gets a name nobody else uses: onnxrt_lore.dll (same length), and sherpa-onnx-c-api.dll, the only
-          # file that imports it, is patched to ask for that name.
-          node -e '
-            const fs = require("fs"), d = "node_modules/sherpa-onnx-win-x64/";
-            fs.copyFileSync(d + "onnxruntime.dll", d + "onnxrt_lore.dll");
-            const f = d + "sherpa-onnx-c-api.dll", b = fs.readFileSync(f), from = Buffer.from("onnxruntime.dll"), to = Buffer.from("onnxrt_lore.dll");
-            let n = 0; for (let i = b.indexOf(from); i >= 0; i = b.indexOf(from, i + 1)) { to.copy(b, i); n++; }
-            if (n !== 1) throw new Error("expected one onnxruntime.dll import in sherpa-onnx-c-api.dll, found " + n);
-            fs.writeFileSync(f, b); console.log("sherpa-onnx now loads onnxrt_lore.dll");'
-          # Lore hears the Director locally (localear.mjs): an offline English streaming model, int8 (~72 MB).
-          M=sherpa-onnx-streaming-zipformer-en-2023-06-26
-          curl -sSfL -o model.tar.bz2 "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$M.tar.bz2"
-          tar xjf model.tar.bz2 && rm model.tar.bz2
-          mkdir -p model/test_wavs
-          cp $M/*.int8.onnx $M/tokens.txt model/ && cp $M/test_wavs/0.wav model/test_wavs/
-          # Campaign names as hotwords on the local mic (mic.mjs) need the model's word-piece list as bpe.vocab.
-          python -m pip install --quiet sentencepiece
-          python -c "import sentencepiece as s,sys; sp=s.SentencePieceProcessor(model_file=sys.argv[1]); open(sys.argv[2],'w',encoding='utf-8').write(''.join(f'{sp.id_to_piece(i)}\t{sp.get_score(i)}\n' for i in range(sp.vocab_size())))" "$M/bpe.model" model/bpe.vocab
-          rm -rf "$M"
-          # "Hey Lore" on the local mic (mic.mjs): a tiny offline keyword spotter (~5 MB int8). kws/keywords.txt is in git.
-          K=sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01
-          curl -sSfL -o kws.tar.bz2 "https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/$K.tar.bz2"
-          tar xjf kws.tar.bz2 && rm kws.tar.bz2
-          mkdir -p kws-model && cp $K/*.int8.onnx $K/tokens.txt kws-model/
-          rm -rf "$K"
-          node --test ogg.test.mjs music.test.mjs speech.test.mjs localear.test.mjs deck.test.mjs mic.test.mjs
-          rm -rf model/test_wavs
-          cp "$(command -v node)" node.exe
-          # sherpa-onnx's onnxruntime.dll next to node.exe: Windows 11 ships an older onnxruntime.dll (1.17) in
-          # System32, and Node's DLL search finds the app's folder before System32 but not the addon's own folder,
-          # so without this the ears crash at start ("requested API version [28] is not available ... 1.17.1").
-          cp node_modules/sherpa-onnx-win-x64/*.dll .
-          test -f onnxrt_lore.dll && test -f sherpa-onnx-c-api.dll
-          rm -f ogg.test.mjs music.test.mjs speech.test.mjs localear.test.mjs deck.test.mjs mic.test.mjs
-          cd ..
-          powershell -NoProfile -Command "Compress-Archive -Path ears\* -DestinationPath LoreEars.zip -Force"
-      # Lore's face (Face.cs): Initia Bard's startup code must not need WebView2 (it loads only when the face is on).
-      - name: Check Initia Bard starts without WebView2
-        shell: powershell
-        run: |
-          $a = [Reflection.Assembly]::LoadFrom((Resolve-Path InitiaBard.exe))
-          $t = $a.GetType('BardApp', $true)
-          $f = [Reflection.BindingFlags]'Instance,Static,Public,NonPublic,DeclaredOnly'
-          foreach ($m in $t.GetConstructors($f)) { [Runtime.CompilerServices.RuntimeHelpers]::PrepareMethod($m.MethodHandle) }
-          foreach ($n in 'Begin','Tick','DeckState','AddFaceMenu','StartFace','StopFace','FaceTick','PushFace') { $m = $t.GetMethod($n, $f); if ($m) { [Runtime.CompilerServices.RuntimeHelpers]::PrepareMethod($m.MethodHandle) } else { throw "missing $n" } }
-          "BardApp prepared without WebView2"
-      # Install.cs: a proper per-user install (program folder, shortcuts, Start with Windows, Settings › Apps entry,
-      # face on) and an uninstall that removes all of it but keeps the settings folder.
-      - name: Check install and uninstall
-        shell: powershell
-        run: |
-          $dir = "$env:LOCALAPPDATA\Programs\Initia Bard"; $exe = "$dir\InitiaBard.exe"
-          $uk = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\InitiaBard'; $rk = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-          $sm = [Environment]::GetFolderPath('Programs') + '\Lore (Initia Bard).lnk'; $dt = [Environment]::GetFolderPath('DesktopDirectory') + '\Lore (Initia Bard).lnk'
-          $p = Start-Process .\InitiaBard.exe -ArgumentList '--install','--quiet' -PassThru -Wait
-          if ($p.ExitCode -ne 0) { throw "install exited $($p.ExitCode)" }
-          if (-not (Test-Path $exe)) { throw "not copied to $dir" }
-          if ((Get-FileHash $exe).Hash -ne (Get-FileHash .\InitiaBard.exe).Hash) { throw "installed exe differs" }
-          if ([Reflection.AssemblyName]::GetAssemblyName($exe).Version.Build -ne [int]$env:BARD_BUILD) { throw "assembly version isn't 2.1.$env:BARD_BUILD" }
-          foreach ($l in $sm, $dt) { if (-not (Test-Path $l)) { throw "no shortcut $l" } ; $t = (New-Object -ComObject WScript.Shell).CreateShortcut($l).TargetPath; if ($t -ne $exe) { throw "$l points at $t" } }
-          $u = Get-ItemProperty $uk
-          if ($u.DisplayVersion -ne "2.1.$env:BARD_BUILD" -or $u.UninstallString -ne "`"$exe`" --uninstall") { throw "Apps entry wrong: $($u | Out-String)" }
-          if ((Get-ItemProperty $rk).'Initia Bard' -ne "`"$exe`"") { throw "Start with Windows not pointing at the installed copy" }
-          if (-not (Get-Content "$env:LOCALAPPDATA\InitiaBard\face.json" -Raw).Contains('"on":true')) { throw "face not on" }
-          "installed OK"
-          $p = Start-Process $exe -ArgumentList '--uninstall','--quiet' -PassThru -Wait
-          if ($p.ExitCode -ne 0) { throw "uninstall exited $($p.ExitCode)" }
-          Start-Sleep 8
-          if (Test-Path $dir) { throw "$dir still there" }
-          foreach ($l in $sm, $dt) { if (Test-Path $l) { throw "$l still there" } }
-          if (Test-Path $uk) { throw "Apps entry still there" }
-          if ((Get-ItemProperty $rk -ErrorAction SilentlyContinue).'Initia Bard') { throw "Start with Windows still set" }
-          if (-not (Test-Path "$env:LOCALAPPDATA\InitiaBard\face.json")) { throw "settings folder removed without --remove-data" }
-          "uninstalled OK"
-      # Lore's face host on a stand-in page: WebView2 from the embedded files, transparent, clipped, key on /bard/*.
-      - name: Check Lore's face host
-        continue-on-error: true
-        shell: powershell
-        run: |
-          $srv = Start-Process node -ArgumentList 'facedemo/serve.mjs' -PassThru
-          Start-Sleep 2
-          $p = Start-Process .\InitiaBard.exe -ArgumentList '--face-demo','http://127.0.0.1:8799',"$PWD\face-demo.png" -PassThru
-          if (-not $p.WaitForExit(60000)) { $p.Kill(); "face demo timed out" }
-          Stop-Process $srv -ErrorAction SilentlyContinue
-          # As annotations (4 KB each, 10 per kind), so the results can be read without downloading the artifact.
-          $log = (Get-Content face-demo.png.txt -ErrorAction SilentlyContinue) + (Get-Content facedemo\requests.log -ErrorAction SilentlyContinue)
-          "::notice title=face host::" + ($log -join ' | ').Substring(0, [Math]::Min(3900, ($log -join ' | ').Length))
-          foreach ($f in 'face-demo.png','face-demo-shared.png') {
-            if (-not (Test-Path $f)) { continue }
-            $b = [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\$f")); $n = 0
-            for ($i = 0; $i -lt $b.Length -and $n -lt 4; $i += 3900) { "::warning title=$f part $n::" + $b.Substring($i, [Math]::Min(3900, $b.Length - $i)); $n++ }
-          }
-          if (-not (Test-Path face-demo.png)) { throw "no screenshot" }
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: face-demo
-          path: |
-            face-demo.png
-            face-demo-shared.png
-            face-demo.png.txt
-            facedemo/requests.log
-          if-no-files-found: ignore
-      # Lore's Stream Deck keys (streamdeck/, LOCAL_API.md): the plugin the Director double-clicks to install.
-      - name: Build the Stream Deck plugin
-        shell: bash
-        run: |
-          cd streamdeck
-          npm ci --no-audit --no-fund
-          npm test
-          npm run pack
-          cp dist/com.initia.lore.streamDeckPlugin ../InitiaLore.streamDeckPlugin
-      - name: Version info
-        shell: bash
-        run: |
-          sha=$(sha256sum InitiaBard.exe | cut -d' ' -f1)
-          size=$(stat -c %s InitiaBard.exe)
-          esha=$(sha256sum LoreEars.zip | cut -d' ' -f1)
-          esize=$(stat -c %s LoreEars.zip)
-          ever=$(node -p "require('./ears/package.json').version")
-          printf '{"label":"%s","version":"2.1.%s","build":%s,"size":%s,"sha256":"%s","commit":"%s","earsVersion":"%s","earsSize":%s,"earsSha256":"%s"}\n' "$LORE_LABEL" "$BARD_BUILD" "$BARD_BUILD" "$size" "$sha" "${GITHUB_SHA::7}" "$ever" "$esize" "$esha" > version.json
-          cat version.json
-      - uses: actions/upload-artifact@v4
-        with:
-          name: InitiaBard
-          path: |
-            InitiaBard.exe
-            LoreEars.zip
-            InitiaLore.streamDeckPlugin
-            version.json
-      - name: Publish release
-        if: github.ref == 'refs/heads/main'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release delete initia-bard-latest --yes --cleanup-tag || true
-          gh release create initia-bard-latest InitiaBard.exe LoreEars.zip InitiaLore.streamDeckPlugin version.json \
-            --title "Initia Bard $LORE_LABEL (2.1.$BARD_BUILD)" --notes "Built from ${GITHUB_SHA::7}. Download InitiaBard.exe and run it: it offers to install itself (Start menu, Start with Windows, Settings › Apps uninstaller). Installed copies update themselves within 6 hours. Stream Deck: double-click InitiaLore.streamDeckPlugin to install Lore's keys." --latest
-
-  # Lore Desktop 2.0 (Initia Bard is 1.0): the same source on .NET 8 (desktop/LoreDesktop.csproj), one self-contained Lore.exe, released as
-  # "lore-desktop-latest". Installed copies update themselves from there; Initia Bard keeps its own release.
   lore-desktop:
     runs-on: windows-latest
     steps:
@@ -245,7 +75,12 @@ jobs:
           $dir = "$env:LOCALAPPDATA\Programs\Lore Desktop"; $exe = "$dir\Lore.exe"
           $uk = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\LoreDesktop'; $rk = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
           $sm = [Environment]::GetFolderPath('Programs') + '\Lore Desktop.lnk'; $dt = [Environment]::GetFolderPath('DesktopDirectory') + '\Lore Desktop.lnk'
-          New-Item -Force $rk | Out-Null; Set-ItemProperty $rk 'Initia Bard' '"C:\somewhere\InitiaBard.exe"'
+          # A stand-in for retired Lore Desktop 1.0 (Initia Bard): installing Lore Desktop must remove all of it.
+          $od = "$env:LOCALAPPDATA\Programs\Initia Bard"; $ouk = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\InitiaBard'
+          $osm = [Environment]::GetFolderPath('Programs') + '\Lore (Initia Bard).lnk'; $odt = [Environment]::GetFolderPath('DesktopDirectory') + '\Lore (Initia Bard).lnk'
+          New-Item -ItemType Directory -Force $od | Out-Null; Set-Content "$od\InitiaBard.exe" 'old' ; Set-Content $osm 'x'; Set-Content $odt 'x'
+          New-Item -Force $ouk | Out-Null; Set-ItemProperty $ouk 'DisplayName' 'Lore (Initia Bard)'
+          New-Item -Force $rk | Out-Null; Set-ItemProperty $rk 'Initia Bard' "`"$od\InitiaBard.exe`""
           $p = Start-Process .\Lore.exe -ArgumentList '--install','--quiet' -PassThru -Wait
           if ($p.ExitCode -ne 0) { throw "install exited $($p.ExitCode)" }
           if ((Get-FileHash $exe).Hash -ne (Get-FileHash .\Lore.exe).Hash) { throw "installed exe differs" }
@@ -257,6 +92,8 @@ jobs:
           $run = Get-ItemProperty $rk
           if ($run.'Lore Desktop' -ne "`"$exe`"") { throw "Start with Windows not pointing at Lore Desktop" }
           if ($run.'Initia Bard') { throw "Initia Bard still starts with Windows too" }
+          foreach ($x in $od, $osm, $odt, $ouk) { if (Test-Path $x) { throw "retired 1.0 left behind: $x" } }
+          "retired 1.0 removed"
           if ((Get-ItemProperty 'HKCU:\Software\Classes\LoreDesktop.Config\shell\open\command').'(default)' -ne "`"$exe`" --import `"%1`"") { throw ".loreconfig not registered" }
           "installed OK"
           $p = Start-Process $exe -ArgumentList '--uninstall','--quiet' -PassThru -Wait
@@ -267,7 +104,7 @@ jobs:
           if (Test-Path $uk) { throw "Apps entry still there" }
           $run = Get-ItemProperty $rk
           if ($run.'Lore Desktop') { throw "Lore Desktop still starts with Windows" }
-          if ($run.'Initia Bard' -ne '"C:\somewhere\InitiaBard.exe"') { throw "Initia Bard's Start with Windows not given back" }
+          if ($run.'Initia Bard') { throw "uninstall brought retired 1.0's Start with Windows back" }
           if (Test-Path 'HKCU:\Software\Classes\LoreDesktop.Config') { throw ".loreconfig still registered" }
           "uninstalled OK"
       - name: Check Lore's face host in Lore Desktop
@@ -297,11 +134,68 @@ jobs:
           name: lore-splash-frames
           path: splash-demo/
           if-no-files-found: ignore
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build Lore's ears
+        shell: bash
+        run: |
+          cd ears
+          npm ci --omit=dev --no-audit --no-fund
+          # Windows 11 has its own onnxruntime.dll (1.17) that wins over sherpa-onnx's 1.28 even when ours sits next to
+          # node.exe (ears 1.7.2 on the Director's PC: "requested API version [28] ... Current ORT Version is: 1.17.1").
+          # So ours gets a name nobody else uses: onnxrt_lore.dll (same length), and sherpa-onnx-c-api.dll, the only
+          # file that imports it, is patched to ask for that name.
+          node -e '
+            const fs = require("fs"), d = "node_modules/sherpa-onnx-win-x64/";
+            fs.copyFileSync(d + "onnxruntime.dll", d + "onnxrt_lore.dll");
+            const f = d + "sherpa-onnx-c-api.dll", b = fs.readFileSync(f), from = Buffer.from("onnxruntime.dll"), to = Buffer.from("onnxrt_lore.dll");
+            let n = 0; for (let i = b.indexOf(from); i >= 0; i = b.indexOf(from, i + 1)) { to.copy(b, i); n++; }
+            if (n !== 1) throw new Error("expected one onnxruntime.dll import in sherpa-onnx-c-api.dll, found " + n);
+            fs.writeFileSync(f, b); console.log("sherpa-onnx now loads onnxrt_lore.dll");'
+          # Lore hears the Director locally (localear.mjs): an offline English streaming model, int8 (~72 MB).
+          M=sherpa-onnx-streaming-zipformer-en-2023-06-26
+          curl -sSfL -o model.tar.bz2 "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$M.tar.bz2"
+          tar xjf model.tar.bz2 && rm model.tar.bz2
+          mkdir -p model/test_wavs
+          cp $M/*.int8.onnx $M/tokens.txt model/ && cp $M/test_wavs/0.wav model/test_wavs/
+          # Campaign names as hotwords on the local mic (mic.mjs) need the model's word-piece list as bpe.vocab.
+          python -m pip install --quiet sentencepiece
+          python -c "import sentencepiece as s,sys; sp=s.SentencePieceProcessor(model_file=sys.argv[1]); open(sys.argv[2],'w',encoding='utf-8').write(''.join(f'{sp.id_to_piece(i)}\t{sp.get_score(i)}\n' for i in range(sp.vocab_size())))" "$M/bpe.model" model/bpe.vocab
+          rm -rf "$M"
+          # "Hey Lore" on the local mic (mic.mjs): a tiny offline keyword spotter (~5 MB int8). kws/keywords.txt is in git.
+          K=sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01
+          curl -sSfL -o kws.tar.bz2 "https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/$K.tar.bz2"
+          tar xjf kws.tar.bz2 && rm kws.tar.bz2
+          mkdir -p kws-model && cp $K/*.int8.onnx $K/tokens.txt kws-model/
+          rm -rf "$K"
+          node --test ogg.test.mjs music.test.mjs speech.test.mjs localear.test.mjs deck.test.mjs mic.test.mjs
+          rm -rf model/test_wavs
+          cp "$(command -v node)" node.exe
+          # sherpa-onnx's onnxruntime.dll next to node.exe: Windows 11 ships an older onnxruntime.dll (1.17) in
+          # System32, and Node's DLL search finds the app's folder before System32 but not the addon's own folder,
+          # so without this the ears crash at start ("requested API version [28] is not available ... 1.17.1").
+          cp node_modules/sherpa-onnx-win-x64/*.dll .
+          test -f onnxrt_lore.dll && test -f sherpa-onnx-c-api.dll
+          rm -f ogg.test.mjs music.test.mjs speech.test.mjs localear.test.mjs deck.test.mjs mic.test.mjs
+          cd ..
+          powershell -NoProfile -Command "Compress-Archive -Path ears\* -DestinationPath LoreEars.zip -Force"
+      # Lore's Stream Deck keys (streamdeck/, LOCAL_API.md): the plugin the Director double-clicks to install.
+      - name: Build the Stream Deck plugin
+        shell: bash
+        run: |
+          cd streamdeck
+          npm ci --no-audit --no-fund
+          npm test
+          npm run pack
+          cp dist/com.initia.lore.streamDeckPlugin ../InitiaLore.streamDeckPlugin
       - name: Version info
         shell: bash
         run: |
           sha=$(sha256sum Lore.exe | cut -d' ' -f1); size=$(stat -c %s Lore.exe)
-          printf '{"app":"Lore Desktop","label":"%s","version":"2.0.%s","build":%s,"size":%s,"sha256":"%s","commit":"%s"}\n' "$LORE_LABEL" "$LORE_BUILD" "$LORE_BUILD" "$size" "$sha" "${GITHUB_SHA::7}" > version.json
+          esha=$(sha256sum LoreEars.zip | cut -d' ' -f1); esize=$(stat -c %s LoreEars.zip)
+          ever=$(node -p "require('./ears/package.json').version")
+          printf '{"app":"Lore Desktop","label":"%s","version":"2.0.%s","build":%s,"size":%s,"sha256":"%s","commit":"%s","earsVersion":"%s","earsSize":%s,"earsSha256":"%s"}\n' "$LORE_LABEL" "$LORE_BUILD" "$LORE_BUILD" "$size" "$sha" "${GITHUB_SHA::7}" "$ever" "$esize" "$esha" > version.json
           cat version.json
       - uses: actions/upload-artifact@v4
         if: always()
@@ -309,6 +203,8 @@ jobs:
           name: LoreDesktop
           path: |
             Lore.exe
+            LoreEars.zip
+            InitiaLore.streamDeckPlugin
             version.json
             lore-face-demo.png
             lore-face-demo.png.txt
@@ -320,5 +216,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete lore-desktop-latest --yes --cleanup-tag || true
-          gh release create lore-desktop-latest Lore.exe version.json --latest=false \
-            --title "Lore Desktop $LORE_LABEL (2.0.$LORE_BUILD)" --notes "Built from ${GITHUB_SHA::7}. Download Lore.exe and run it: it installs itself (Start menu, Start with Windows, Settings › Apps uninstaller), takes over from Initia Bard with the same pairing and settings, and updates itself. Initia Bard stays installed as the fallback (Lore tray › Settings › Go back to Initia Bard)."
+          gh release create lore-desktop-latest Lore.exe LoreEars.zip InitiaLore.streamDeckPlugin version.json --latest \
+            --title "Lore Desktop $LORE_LABEL (2.0.$LORE_BUILD)" --notes "Built from ${GITHUB_SHA::7}. Download Lore.exe and run it: it installs itself (Start menu, Start with Windows, Settings › Apps uninstaller) and updates itself, ears included. Stream Deck: double-click InitiaLore.streamDeckPlugin to install Lore's keys."

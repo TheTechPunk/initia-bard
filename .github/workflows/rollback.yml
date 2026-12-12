@@ -4,8 +4,9 @@
 # Rolling back puts that version's files back on main as one new commit, keeping .github as it is on main.
 # Nothing is force-pushed: undo a rollback by reverting its commit. Leave "dry_run" ticked to only see the diff.
 # After the commit it runs release.yml, which builds that code with new, higher build numbers and publishes it:
-# installed Lore Desktop and Initia Bard update to it like any update (tray › Check for updates for right away),
-# and the ears follow the release.
+# installed Lore Desktop updates to it like any update (tray › Check for updates for right away), and the ears
+# follow the release. (Retired 1.0, Initia Bard, isn't built any more. Code from before 2026-12-12 still fetches
+# its ears from 1.0's frozen "initia-bard-latest" release, which stays published for that reason.)
 name: Roll back to a known-good version
 on:
   push:

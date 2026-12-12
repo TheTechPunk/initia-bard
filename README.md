@@ -1,18 +1,21 @@
 # Lore Desktop
 
-**Names (Director, 2026-12-03).** The app is **Lore Desktop**: 2.0 is `Lore.exe` (.NET 8, release
-`lore-desktop-latest`); 1.0 is the original `InitiaBard.exe` (.NET Framework, release `initia-bard-latest`), kept as
-the fallback. **Initia Bard** is now the name of Lore's Pocket Bard music component ("Initia Bard, powered by
-Lore"). There is no automatic switch-over: run Lore.exe once and it brings 1.0's setup with it.
+**Names (Director, 2026-12-03).** The app is **Lore Desktop** (`Lore.exe`, .NET 8, release `lore-desktop-latest`).
+**Initia Bard** is the name of Lore's Pocket Bard music component ("Initia Bard, powered by Lore").
+
+**Lore Desktop 1.0 is retired (Director, 2026-12-12).** The original `InitiaBard.exe` (.NET Framework) is no longer
+built or released; its last release, `initia-bard-latest`, is left frozen. Lore Desktop takes over 1.0's settings
+and pairing (the shared `%LOCALAPPDATA%\InitiaBard` folder) and removes an old 1.0 install it finds: its program
+folder, shortcuts, Settings › Apps entry and Start with Windows.
 
 ## Initia Bard (the music component)
 
-A Windows tray app that plays [Initia](https://app.initia-ds.com)'s music cues in Pocket Bard: the cockpit's
-Music buttons, Lore's scene rotation, and anything Lore proposes that you Apply. It's only useful with an Initia
-account, since it pairs with Initia before it does anything.
+Lore Desktop plays [Initia](https://app.initia-ds.com)'s music cues in Pocket Bard: the cockpit's Music buttons,
+Lore's scene rotation, and anything Lore proposes that you Apply. It's only useful with an Initia account, since it
+pairs with Initia before it does anything.
 
-- **One file**, `InitiaBard.exe`. It runs on the .NET Framework that comes with Windows 10 and 11, needs no
-  install or admin rights, and keeps its settings in `%LOCALAPPDATA%\InitiaBard`.
+- **One file**, `Lore.exe`: self-contained (.NET 8 inside), no admin rights. Settings stay in
+  `%LOCALAPPDATA%\InitiaBard`.
 - **Safe by design.** It presses Pocket Bard's own buttons by name through the Java Access Bridge. It sends no
   keyboard or mouse input and never reads or changes the foreground window, so it can't touch another app. It
   works with Pocket Bard minimized.
@@ -20,9 +23,9 @@ account, since it pairs with Initia before it does anything.
 
 ## Download
 
-**[InitiaBard.exe](https://github.com/TheTechPunk/initia-bard/releases/latest/download/InitiaBard.exe)** (always the
-newest build). Every change on `main` rebuilds it. Or build it yourself: double-click `build.cmd`, which uses the
-C# compiler that ships with Windows.
+**[Lore.exe](https://github.com/TheTechPunk/initia-bard/releases/download/lore-desktop-latest/Lore.exe)** (always the
+newest build). Every change on `main` rebuilds it (`.github/workflows/release.yml`). To build it yourself:
+`dotnet publish desktop/LoreDesktop.csproj -c Release` on Windows.
 
 It isn't code-signed, so the first time you run it Windows may show "Windows protected your PC". Choose
 **More info › Run anyway**.
@@ -31,30 +34,31 @@ It isn't code-signed, so the first time you run it Windows may show "Windows pro
 
 The first time it runs, it offers to install itself for your Windows user (no admin rights):
 
-- into `%LOCALAPPDATA%\Programs\Initia Bard`, where it keeps updating itself,
-- a **Start menu** shortcut (and, if ticked, a desktop one) called **Lore (Initia Bard)**,
+- into `%LOCALAPPDATA%\Programs\Lore Desktop`, where it keeps updating itself,
+- a **Start menu** shortcut (and, if ticked, a desktop one) called **Lore Desktop**,
 - **Start with Windows**, pointing at the installed copy,
 - **Lore's face** on,
 - an entry in **Settings › Apps** to uninstall it (or right-click the tray icon › **Uninstall...**). Uninstalling
   keeps your settings and pairing in `%LOCALAPPDATA%\InitiaBard` unless you tick "also delete".
 
-**Not now** runs the downloaded copy where it is, as before; right-click the tray icon › **Install on this PC...**
-any time. Once it's installed, any other copy you start (an old download, an old shortcut) just starts the
-installed one, after updating it if it's newer. `InitiaBard.exe --here` runs a copy in place anyway (testing).
-Scripted: `--install --quiet`, `--uninstall --quiet [--remove-data]`.
+**Not now** runs the downloaded copy where it is; right-click the tray icon › **Install on this PC...** any time.
+Once it's installed, any other copy you start just starts the installed one, after updating it if it's newer.
+`Lore.exe --here` runs a copy in place anyway (testing). Scripted: `--install --quiet`,
+`--uninstall --quiet [--remove-data]`.
 
 ## Updates
 
-Initia Bard updates itself. A minute after it starts and every 6 hours (or right-click › **Check for updates**)
-it reads this repository's latest release. A newer build is downloaded and checked against the release's
-`version.json` (size and SHA-256) and must really be Initia Bard. Then the app waits for any music cue to finish,
-swaps the exe in place and restarts, and the tray says "Updated to 2.1.N". If anything fails, the current copy
-keeps running and the log says why. If GitHub can't be reached, it asks Initia for the same release instead.
-A copy you build yourself is build 0, so the next release replaces it.
+Lore Desktop updates itself. A minute after it starts and every hour (or right-click › **Check for updates**) it
+reads the `lore-desktop-latest` release. A newer build is downloaded and checked against the release's
+`version.json` (size and SHA-256) and must really be Lore Desktop. Then the app waits for any music cue to finish,
+swaps the exe in place and restarts, and the tray says "Updated to 2.0.N". Lore's ears (`LoreEars.zip`) come from
+the same release. If anything fails, the current copy keeps running and the log says why. If GitHub can't be
+reached, it asks Initia for the same release instead (`/bard/update`). A copy you build yourself is build 0, so the
+next release replaces it.
 
 ## Set up a computer (about 1 minute)
 
-Run `InitiaBard.exe`. Setup opens on the first run, or later by double-clicking the tray icon:
+Run `Lore.exe`. Setup opens on the first run, or later by double-clicking the tray icon:
 
 1. **Pocket Bard**: open it.
 2. **Java Access Bridge**: press *Turn on*. This sets the bridge for your Windows user only and copies the bridge
@@ -128,7 +132,7 @@ application to cut every computer off at once.
 | `PocketBard.cs` | Reading and switching Pocket Bard; the library catalog |
 | `PbBridge.cs` | Java Access Bridge calls (click actions only) |
 | `Initia.cs` | `/bard/*` calls with this computer's key |
-| `icon/` | The Bard Die icon: one `.ico` per tray state (16-256 px), embedded by `build.cmd`. Redraw with `build_bard_icon.py` → `node render.js` → `pack_ico.py` |
+| `icon/` | The Bard Die icon: one `.ico` per tray state (16-256 px), embedded by `desktop/LoreDesktop.csproj`. Redraw with `build_bard_icon.py` → `node render.js` → `pack_ico.py` |
 | `Setup.cs` | Bridge on/off, the DLL copy, settings (key encrypted with DPAPI), Start with Windows |
 | `Updater.cs` | Auto-update: check, download, verify, swap the exe, restart |
 | `Reports.cs` | Error reports to Initia for Lore (queued on disk while offline; no keys, tokens or file contents) |
@@ -143,7 +147,7 @@ hold 1 s = back), **Combat** (Start; in a fight round and Malice, press ends it)
 keep talking within 3 s for a spoken note).
 
 1. Right-click the Initia Bard tray icon and tick **Stream Deck keys** (off until you do).
-2. Download **[InitiaLore.streamDeckPlugin](https://github.com/TheTechPunk/initia-bard/releases/latest/download/InitiaLore.streamDeckPlugin)**
+2. Download **[InitiaLore.streamDeckPlugin](https://github.com/TheTechPunk/initia-bard/releases/download/lore-desktop-latest/InitiaLore.streamDeckPlugin)**
    and double-click it. The Stream Deck app installs it.
 3. In the Stream Deck app, open the **Initia Lore** group on the right and drag Lore, Pocket Bard, Combat and Mark
    onto the keys you want.
@@ -155,8 +159,8 @@ your Discord track for now, so your Discord mic must be on. Mark and undo need t
 
 ## Lore at the table (recording the voice channel)
 
-Initia Bard also runs **Lore's ears**, the recorder behind Initia's "Lore at the table". It downloads
-`LoreEars.zip` from this repository's release (checked against `version.json`), unpacks it to
+Lore Desktop also runs **Lore's ears**, the recorder behind Initia's "Lore at the table". It downloads
+`LoreEars.zip` from the `lore-desktop-latest` release (checked against `version.json`), unpacks it to
 `%LOCALAPPDATA%\InitiaBard\ears` and keeps it running hidden. It idles until the Director presses **Start listening**
 (Initia's Lore page › Listening, or `/lore listen` in Discord), then joins the voice channel the Director is in and
 sends each burst of speech to Initia as a short clip. Only people who opted in (`/lore consent`) are recorded.

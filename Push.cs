@@ -3,7 +3,7 @@
 // The message is only a nudge: the poll still takes the cue, so pause, "Pocket Bard closed" and expiry work as before.
 // The 2 s poll keeps running underneath, so a dropped link changes nothing at the table: cues just arrive the old way
 // until it reconnects (1, 2, 5, 10, then every 30 s). Keepalive: "ping" every 25 s, Initia answers "pong"; nothing
-// heard for 70 s and the link is dropped and redialled. C# 5 only (build.cmd's csc).
+// heard for 70 s and the link is dropped and redialled. (Was C# 5 only for retired 1.0's csc; .NET 8 now.)
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;

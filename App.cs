@@ -137,7 +137,6 @@ partial class BardApp : ApplicationContext {
     sm.Items.Add("Copy diagnostics", null, delegate { CopyDiagnostics(); });
     sm.Items.Add("Export config...", null, delegate { ConfigTransfer.ExportWithDialog(); });
     sm.Items.Add("Import config...", null, delegate { if (ConfigTransfer.ImportWithDialog(null)) Restart(); });
-    if (Brand.IsLore) sm.Items.Add("Go back to " + Brand.OldApp, null, delegate { if (Handover.BackToInitiaBard()) { Quit(); try { Process.Start(new ProcessStartInfo(Handover.InitiaBardExe, "--handover") { UseShellExecute = false }); } catch (Exception e) { Log("Couldn't start " + Brand.OldApp + ": " + e.Message); } } });
     AddInstallMenu(sm);
     // Settings stay here until the Config tab is final (Director, 2026-12-03); then a single "Config..." replaces them.
     menu.Items.Add(settingsItem);
@@ -170,6 +169,8 @@ partial class BardApp : ApplicationContext {
     else if (installed) tray.ShowBalloonTip(6000, Installer.Title, "Installed. Find Lore in the Start menu; uninstall it from Settings › Apps.", ToolTipIcon.Info);
     else if (!Installer.RunningInstalled && !Installer.Installed) tray.ShowBalloonTip(6000, Brand.Name, "Install Lore properly (Start menu, uninstaller): right-click here › Install on this PC...", ToolTipIcon.Info);
     if (forceSetup || !Ready()) { Splash.Done("Setup first, sir."); OpenSetup(); } else { Begin(); if (Brand.IsLore) MaybeWelcomeBack(); } // Welcome.cs
+    // Retired Lore Desktop 1.0 (Initia Bard): the installed Lore removes an old 1.0 install it finds (Install.cs).
+    if (Installer.RunningInstalled) System.Threading.Tasks.Task.Run(() => Handover.RetireInitiaBard());
   }
 
   // Tray quick commands: the Stream Deck's commands (Deck.cs), answered with a balloon only when they fail or say so.
