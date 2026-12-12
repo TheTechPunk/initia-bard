@@ -26,7 +26,7 @@ import { Barge } from "./bargein.mjs";
 import { MicEar, MicLink, makeSpotter, opusEncoder, readMicConfig, hotwordsText, backupClip, pruneBackups } from "./mic.mjs";
 import { fileURLToPath } from "node:url";
 
-export const VERSION = "1.11.0";
+export const VERSION = "1.12.0";
 const BASE = (process.env.INITIA_URL || "https://app.initia-ds.com").replace(/\/+$/, "");
 const KEY = process.env.INITIA_KEY || "";
 const DIR = process.env.EARS_DIR || join(process.env.LOCALAPPDATA || process.cwd(), "InitiaBard", "ears-data");
@@ -41,7 +41,11 @@ const log = (...a) => {
 };
 if (!KEY) { log("No Initia key (INITIA_KEY). Initia Bard starts the ears after pairing."); process.exit(2); }
 
-const S = { director: process.env.DIRECTOR_ID || null, ws: null, adapter: null, server: null, conn: null, want: null, allow: new Set(), paused: false, clips: 0, failed: 0, state: "idle", backoff: 1000, bot: null };
+const S = { director: process.env.DIRECTOR_ID || null, ws: null, adapter: null, server: null, conn: null, want: null, allow: new Set(), paused: false, clips: 0, failed: 0, state: "idle", backoff: 1000, bot: null, voiceOff: false };
+// Hey Lore switched off in Initia (ears 1.12.0, the Director 2026-12-12: "disable voice commands entirely"): Initia
+// sends {t:"voice", on} on connect and when the switch moves. Off = no wake, ready beep, "Processing.", listening face,
+// barge-in, tap to talk or desk orders from this PC. Recording, the Mark key's notes and music carry on as before.
+const voiceOff = () => S.voiceOff;
 /* ---------------- Stream Deck keys (deck.mjs, Initia Bard's Lore Local API) ---------------- */
 // talk: the Lore key, as if "Hey Lore" was said (ready beep, then the order). note: the Mark key; Initia Bard sends the
 // mark's id a moment later (note.id) so the note lands on it. cancel: a second tap on the Lore key.
@@ -54,6 +58,7 @@ const deck = new DeckLink({
     if (m.cmd === "note.id") { if (!note.at || Number(m.at) === note.at) note.id = m.markId ? String(m.markId).slice(0, 40) : null; return; }
     if (!ear) { log("Stream Deck: local listening is off, so the Lore and Mark keys can't open a window"); deck.state({ face: "ready" }); return; }
     if (m.cmd === "talk") {
+      if (voiceOff()) { log("Tap to talk: Hey Lore voice commands are off in Initia"); deck.state({ face: "ready" }); return; }
       ear.prime({ ms: Math.max(2000, Math.min(15000, Number(m.ms) || PRIMED_MS)) });
       const ok = readyBeepNow();
       log(`Tap to talk${MIC.active ? " (local mic)" : ""}${ok ? " (ready beep)" : " (no beep: not in a voice channel)"}`);
@@ -86,13 +91,13 @@ const EAR = (() => {
 function earHooks(holder, where) {
   return {
     // "Hey Lore" heard: the face shows listening at once (not only at the ready beep), until the order ends.
-    onWake: (text) => { log(`Heard ${where}: "${text.toLowerCase()}"`); deck.state({ face: "listening" }); },
+    onWake: (text) => { if (voiceOff()) return; log(`Heard ${where}: "${text.toLowerCase()}"`); deck.state({ face: "listening" }); },
     // "Hey Lore" and a pause: the ready beep, from here (no round trip), and the clip stays open for the order.
-    onReady: () => { const ok = readyBeepNow(); log(ok ? "Ready beep" + (MIC.cfg.beepLocal ? " (headset)" : "") : "Ready (no beep: not in a voice channel)"); deck.state({ face: "listening" }); },
+    onReady: () => { if (voiceOff()) return; const ok = readyBeepNow(); log(ok ? "Ready beep" + (MIC.cfg.beepLocal ? " (headset)" : "") : "Ready (no beep: not in a voice channel)"); deck.state({ face: "listening" }); },
     // Barge-in (bargein.mjs, Initia's "Interrupt Lore by talking" switch): the Director's words while Lore reads a
     // longer line cut him off at once, and this sentence becomes the order (no "Hey Lore" needed).
     onPartial: (text, startedAt, ear) => {
-      if (!BARGE.line || !BARGE.check(text, { speaking: loreSpeaking(), startedAt })) return;
+      if (voiceOff() || !BARGE.line || !BARGE.check(text, { speaking: loreSpeaking(), startedAt })) return;
       const id = BARGE.last.id;
       hushAll();
       ear.barge();
@@ -118,7 +123,7 @@ function earHooks(holder, where) {
         deck.state({ face: "ready" });
         return;
       }
-      if (!f.wake) return;
+      if (!f.wake || voiceOff()) return; // off: the sentence stays in the clip as table talk
       if (!f.wakeOnly) { thinking.until = Date.now() + THINK_MS; deck.state({ face: "thinking" }); }
       const acked = !f.wakeOnly && !SELF_SPOKEN.test(f.text) && sayKind("heard");
       const c = holder.clip;
@@ -147,7 +152,7 @@ const MIC = {
   // Desk mode (ears 1.8.0, the Director 2026-12-04): Lore's face is up, he isn't in a voice channel, "Hey Lore at my
   // desk" is ticked (Initia Bard writes desk: true in mic.json). Orders only go up (/bard/ears/desk); nothing else is
   // kept or uploaded, and Lore answers in the Director's headset.
-  get deskWanted() { return !!(this.cfg.on && this.cfg.pipe && this.cfg.desk && EAR && !S.want); },
+  get deskWanted() { return !!(this.cfg.on && this.cfg.pipe && this.cfg.desk && EAR && !S.want && !S.voiceOff); },
   desk: false,
 };
 const BARGE = new Barge();
@@ -163,7 +168,7 @@ function micSetup() {
   MIC.ear = new LocalEar(MIC.hotRec || EAR.rec, earHooks(holder, "on the local mic"));
   const encode = opusEncoder();
   MIC.gated = false;
-  MIC.micEar = new MicEar({ ear: MIC.ear, spotter: MIC.spotter, encode, heardOnDiscord, primedMs: () => MIC.ear.primedMs, onClip: micClip, onTalking: (on) => talking(on, "mic"), onGated: () => { MIC.gated = true; log("Local mic: the mic arrives noise-gated (pure silence between words), so the starts of words get clipped. Pick your real mic in Initia Bard > Lore's mic > Mic device, or turn off the noise gate on this input."); report(); } });
+  MIC.micEar = new MicEar({ ear: MIC.ear, spotter: S.voiceOff ? null : MIC.spotter, encode, heardOnDiscord, primedMs: () => MIC.ear.primedMs, onClip: micClip, onTalking: (on) => talking(on, "mic"), onGated: () => { MIC.gated = true; log("Local mic: the mic arrives noise-gated (pure silence between words), so the starts of words get clipped. Pick your real mic in Initia Bard > Lore's mic > Mic device, or turn off the noise gate on this input."); report(); } });
   MIC.link = new MicLink({ log, onData: (c) => { if (!MIC.active) micState(); if (!MIC.active) return; try { MIC.micEar.data(c); } catch (e) { log("Local mic error:", e.message); } }, onState: () => micState() });
   setInterval(() => { if (!MIC.active) return; try { MIC.ear.tick(); MIC.micEar.tick(); } catch (e) { log("Local mic error:", e.message); } }, 50).unref?.();
   pruneBackups(MIC.backups);
@@ -239,7 +244,7 @@ function connect() {
 }
 const toInitia = (obj) => { try { if (S.ws?.readyState === WebSocket.OPEN) { S.ws.send(JSON.stringify(obj)); return true; } } catch {} return false; };
 function report() {
-  toInitia({ t: "state", state: S.state, clips: S.clips, failed: S.failed, spooled: spooled().length, version: VERSION, music: music.status(), localEar: !!EAR, barge: BARGE.count, mic: { on: !!MIC.cfg.on, active: MIC.active, desk: MIC.active && MIC.desk, deskStream: true, kws: !!MIC.spotter, hints: !!MIC.hotRec, kept: MIC.kept, dropped: MIC.dropped, gated: !!MIC.gated } });
+  toInitia({ t: "state", state: S.state, clips: S.clips, failed: S.failed, spooled: spooled().length, version: VERSION, music: music.status(), localEar: !!EAR, voice: !S.voiceOff, barge: BARGE.count, mic: { on: !!MIC.cfg.on, active: MIC.active, desk: MIC.active && MIC.desk, deskStream: true, kws: !!MIC.spotter, hints: !!MIC.hotRec, kept: MIC.kept, dropped: MIC.dropped, gated: !!MIC.gated } });
   deck.state({ rec: S.state === "ready" && !S.paused && !!S.want, paused: S.paused });
 }
 
@@ -268,7 +273,19 @@ function onInitia(m) {
   if (m.t === "say") { say(m).catch((e) => { log("Couldn't speak:", e.message); toInitia({ t: "said", id: m.id || null, ok: false, error: String(e.message).slice(0, 200) }); }); return; }
   if (m.t === "names") { useNames(m.list); return; }
   // Initia's cloud transcript heard a bare "Hey Lore" the PC missed: listen now (cyan face), next sentence = the order.
+  if (m.t === "voice") {
+    const off = m.on === false;
+    if (off !== S.voiceOff) {
+      S.voiceOff = off;
+      log(off ? "Hey Lore voice commands are off (Initia): recording and music only" : "Hey Lore voice commands are on again");
+      if (off) { directorEar()?.cancel(); deck.state({ face: "ready" }); }
+      if (MIC.micEar) MIC.micEar.spotter = off ? null : MIC.spotter; // no keyword spotting while off
+      micState(); report();
+    }
+    return;
+  }
   if (m.t === "listen") {
+    if (voiceOff()) return;
     const ear = directorEar();
     if (ear && !ear.primed) { ear.prime({ ms: Math.min(20_000, Number(m.ms) || 12_000), cloud: true }); log("Initia heard Hey Lore: listening for the order"); }
     deck.state({ face: "listening" });
