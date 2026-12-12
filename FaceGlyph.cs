@@ -14,6 +14,8 @@ sealed class FaceGlyph : Form {
   public event Action Clicked, DragStarted, MenuWanted;
   // A click outside the face (on a toast the page drew into the frame): the point in frame px, from the top-left.
   public event Action<Point> ClickedAt;
+  // The wheel outside the face (on a card the page drew into the frame): the point in frame px and the wheel delta.
+  public event Action<Point, int> WheeledAt;
   Bitmap frame;
   // The face's own box in the frame (frame px). Empty: the whole frame is the face (older pages, face only).
   Rectangle hot = Rectangle.Empty;
@@ -112,6 +114,12 @@ sealed class FaceGlyph : Form {
       else { var h = ClickedAt; if (h != null) h(downIn); }
     }
     else if (e.Button == MouseButtons.Right) { var h = MenuWanted; if (h != null) h(); }
+  }
+  // Windows sends the wheel to the window under the pointer (no focus needed), so a long card scrolls in place.
+  protected override void OnMouseWheel(MouseEventArgs e) {
+    base.OnMouseWheel(e);
+    if (OnFace(e.Location)) return;
+    var h = WheeledAt; if (h != null) h(e.Location, e.Delta);
   }
   protected override void Dispose(bool disposing) { if (disposing && frame != null) { frame.Dispose(); frame = null; } base.Dispose(disposing); }
 
