@@ -19,9 +19,16 @@ namespace LoreDesktop.Tests {
     }
 
     [Fact]
-    public void Start_with_Windows_hands_over_between_two_different_values() {
-      // Start with Windows hands over between the two apps, so their Run values must differ.
+    public void Retired_1_0_has_its_own_Start_with_Windows_value() {
+      // Lore Desktop deletes retired 1.0's Run value, so it must never be Lore's own.
       Assert.NotEqual(Brand.RunValue, Brand.OtherRunValue);
+      Assert.Equal("Initia Bard", Brand.OtherRunValue);
+    }
+
+    [Fact]
+    public void Updates_and_ears_come_from_Lore_Desktops_own_release() {
+      Assert.Equal("lore-desktop-latest", Brand.ReleaseTag);
+      Assert.EndsWith("/releases/download/lore-desktop-latest/", Updater.Release);
     }
 
     [Fact]
