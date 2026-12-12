@@ -110,6 +110,8 @@ partial class BardApp {
     glyph.MenuWanted += delegate { ShowFaceMenu(); };
     // A click on a toast the page drew into the frame: back to the page, in CSS px from the frame's top-left.
     glyph.ClickedAt += (p) => { if (faceWin != null) faceWin.Post(Initia.D("t", "glyphClick", "x", p.X / glyphScale, "y", p.Y / glyphScale)); };
+    // The wheel over a card the page drew into the frame: the page scrolls the card (dy > 0 = down, in wheel notches * 120).
+    glyph.WheeledAt += (p, d) => { if (faceWin != null) faceWin.Post(Initia.D("t", "glyphWheel", "x", p.X / glyphScale, "y", p.Y / glyphScale, "dy", -d)); };
     await faceWin.Start(profile);
     await quickWin.Start(profile);
     await chatWin.Start(profile);
