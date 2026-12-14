@@ -9,6 +9,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+  id-token: write # Lore's "refitting my desk unit" status: Initia checks GitHub's OIDC token (no secret)
 jobs:
   lore-desktop:
     runs-on: windows-latest
@@ -16,6 +17,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Tell Lore his desk unit is being refitted (Discord status)
+        if: github.ref == 'refs/heads/main'
+        continue-on-error: true
+        shell: bash
+        run: |
+          tok=$(curl -sS -m 20 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=lore-status" | jq -r .value)
+          curl -sS -m 20 -X POST https://app.initia-ds.com/bard/status/update -H "authorization: Bearer $tok" -H "content-type: application/json" \
+            -d '{"phase":"start"}' || echo "::warning::Couldn't reach Initia; Lore's status stays as it was."
       - name: Lore label (v2.2a, v2.2b, ...)
         shell: bash
         run: |
@@ -218,3 +227,11 @@ jobs:
           gh release delete lore-desktop-latest --yes --cleanup-tag || true
           gh release create lore-desktop-latest Lore.exe LoreEars.zip InitiaLore.streamDeckPlugin version.json --latest \
             --title "Lore Desktop $LORE_LABEL (2.0.$LORE_BUILD)" --notes "Built from ${GITHUB_SHA::7}. Download Lore.exe and run it: it installs itself (Start menu, Start with Windows, Settings › Apps uninstaller) and updates itself, ears included. Stream Deck: double-click InitiaLore.streamDeckPlugin to install Lore's keys."
+      - name: Tell Lore the refit is over
+        if: always() && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        shell: bash
+        run: |
+          tok=$(curl -sS -m 20 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=lore-status" | jq -r .value)
+          curl -sS -m 20 -X POST https://app.initia-ds.com/bard/status/update -H "authorization: Bearer $tok" -H "content-type: application/json" \
+            -d '{"phase":"done"}' || echo "::warning::Couldn't reach Initia; Lore's status stays as it was."
