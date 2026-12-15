@@ -129,6 +129,7 @@ public static class Ears {
       else if (music == "device") Audio.Choose(Initia.S(m, "device"), false, at);
       else if (music == "stop") Audio.Stop();
       else if (music == "devices") Audio.WriteState(null);
+      else if (music == "listen") ProcLoop.SetListen(!string.Equals(Initia.S(m, "on"), "false", StringComparison.OrdinalIgnoreCase), false, at);
     } catch (Exception e) { BardApp.Log("Lore's ears: bad request (" + e.Message + ")."); }
   }
 

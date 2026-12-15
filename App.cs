@@ -87,6 +87,7 @@ partial class BardApp : ApplicationContext {
     justUpdated = updated;
     settings = Setup.Load();
     Mic.Blocked = settings.table; // Table.cs: before AddMicMenu starts the mic
+    ProcLoop.StartKeeper(); // keeps Pocket Bard's level where "Hear Pocket Bard on this computer" wants it
     PocketBard.Log = Log;
     Log(Brand.Name + " " + Brand.LabelAndVersion + " started" + (Installer.RunningInstalled ? " (installed)." : " from " + Installer.Self + "."));
     // Installed: keep Settings › Apps showing the version that runs now (it changes with every self-update).
@@ -198,7 +199,7 @@ partial class BardApp : ApplicationContext {
 
   void Restart() { Quit(); try { Process.Start(new ProcessStartInfo(Brand.ExePath, "--handover") { UseShellExecute = false }); } catch (Exception e) { Log("Restart failed: " + e.Message); } }
 
-  void Quit() { StopSupervising(); tray.Visible = false; timer.Stop(); StopPush(); if (FaceOn) StopFace(); StopDeck(); Ears.Stop(); ExitThread(); }
+  void Quit() { StopSupervising(); tray.Visible = false; timer.Stop(); StopPush(); if (FaceOn) StopFace(); StopDeck(); Ears.Stop(); ProcLoop.Shutdown(); ExitThread(); }
 
   // Install.cs from the tray: "Install on this PC..." for a loose copy, "Uninstall..." for the installed one.
   void AddInstallMenu(ToolStrip menu) {
@@ -239,6 +240,15 @@ partial class BardApp : ApplicationContext {
     if (devs.Count == 0) parent.DropDownItems.Add(new ToolStripMenuItem("No recording devices found") { Enabled = false });
     if (chosen != "" && !devs.Any(d => Audio.Pick(new List<string> { d }, chosen) == 0))
       parent.DropDownItems.Add(new ToolStripMenuItem("Saved: " + chosen + " (not plugged in)") { Checked = true, Enabled = false });
+    // Pocket Bard (direct) only: hear it here too, or only in the voice channel (ProcLoop.cs).
+    if (ProcLoop.Supported) {
+      parent.DropDownItems.Add(new ToolStripSeparator());
+      bool direct = Audio.DirectSelected();
+      var hear = new ToolStripMenuItem("Hear Pocket Bard on this computer") { Checked = ProcLoop.Listen, Enabled = direct,
+        ToolTipText = direct ? "Untick: Pocket Bard goes quiet here and still plays in the voice channel" : "Works when Lore's music comes from Pocket Bard (direct)" };
+      hear.Click += delegate { ProcLoop.SetListen(!ProcLoop.Listen, true); };
+      parent.DropDownItems.Add(hear);
+    }
   }
 
   bool Ready() { return Setup.Unprotect(settings.deviceKey) != null && Setup.BridgeDllFolder(settings) != null; }
@@ -420,7 +430,7 @@ partial class BardApp : ApplicationContext {
         return;
       }
       Log("Restarting as " + u.version + ".");
-      StopSupervising(); tray.Visible = false; StopDeck(); Ears.Stop(); ExitThread();
+      StopSupervising(); tray.Visible = false; StopDeck(); Ears.Stop(); ProcLoop.Shutdown(); ExitThread();
     } catch (Exception e) {
       Log("Update check failed: " + e.Message);
       var ie = e as InitiaException;
