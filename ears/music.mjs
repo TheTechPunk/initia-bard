@@ -80,6 +80,8 @@ export class Music {
       }
     }
     if (m.duck != null) this.cfg.duck = !!m.duck;
+    // "Hear Pocket Bard on this computer" (Pocket Bard direct only): Lore Desktop keeps it; newest pick wins there.
+    if (m.listen != null) this.bard({ music: "listen", on: !!m.listen, at: Number(m.listenAt) || Date.now() });
     if (prev.on !== this.cfg.on) this.log(this.cfg.on ? `Music on (volume ${this.cfg.volume})` : "Music off");
     // A different device: record the new one.
     if (this.capturing && prev.device !== this.cfg.device) { this.bard({ music: "start", device: this.cfg.device, at: this.deviceAt }); this.later(); }
@@ -197,6 +199,7 @@ export class Music {
       speaking: this.speaking(),
       deviceAt: this.deviceAt, chosen: a.chosen ?? null, using: a.using || null, devices: Array.isArray(a.devices) ? a.devices.slice(0, 40).map((d) => String(d).slice(0, 60)) : [],
       error: a.error || null, dropped: this.src?.dropped || 0,
+      direct: !!a.direct, listen: a.listen == null ? null : !!a.listen,
     };
   }
 }

@@ -66,6 +66,7 @@ public static class Audio {
         Directory.CreateDirectory(Setup.Home);
         File.WriteAllText(ChoiceFile, new JavaScriptSerializer().Serialize(new Dictionary<string, object> { { "device", chosen }, { "at", chosenAt.ToString() } }), new UTF8Encoding(false));
       } catch (Exception e) { BardApp.Log("Lore's music: couldn't save the device choice (" + e.Message + ")."); }
+      ProcLoop.ApplyListen(); // listen off only quiets Pocket Bard while the direct capture is in use
       if (!same) BardApp.Log("Lore's music: device set to " + (chosen == "" ? "automatic" : "\"" + chosen + "\"") + (fromTray ? " (tray)." : " (Initia)."));
       // Already playing: switch now.
       if (running && sink != null && !same) Start(chosen, sink); else WriteState(null);
@@ -81,6 +82,8 @@ public static class Audio {
       var c = new WAVEINCAPS();
       list.Add(waveInGetDevCapsW(new UIntPtr(i), ref c, (uint)Marshal.SizeOf(typeof(WAVEINCAPS))) == 0 ? c.szPname : "Device " + i);
     }
+    // No cable needed: Lore records Pocket Bard itself (ProcLoop.cs, Windows 10 2004+).
+    if (ProcLoop.Supported) list.Add(ProcLoop.DeviceName);
     return list;
   }
 
@@ -94,8 +97,9 @@ public static class Audio {
       return i;
     }
     string[] guesses = { "CABLE Output", "VoiceMeeter Out", "VoiceMeeter Aux Out", "Voicemeeter", "Virtual", "VB-Audio", "Line 1" };
-    foreach (var g in guesses) { int i = devs.FindIndex(d => d.IndexOf(g, StringComparison.OrdinalIgnoreCase) >= 0); if (i >= 0) return i; }
-    return -1;
+    foreach (var g in guesses) { int i = devs.FindIndex(d => d.IndexOf(g, StringComparison.OrdinalIgnoreCase) >= 0 && d != ProcLoop.DeviceName); if (i >= 0) return i; }
+    // No virtual cable on this computer: record Pocket Bard directly.
+    return devs.IndexOf(ProcLoop.DeviceName);
   }
 
   // Start recording `device` into `to` (the ears' input). Replaces any capture already running.
@@ -108,7 +112,7 @@ public static class Audio {
       if (id < 0) { error = string.IsNullOrEmpty(device) ? "No virtual audio device found: pick the one Pocket Bard plays into" : "No recording device called \"" + device + "\""; using_ = null; WriteState(devs); BardApp.Log("Lore's music: " + error + "."); return; }
       sink = to; running = true; error = null; using_ = devs[id];
       int idCopy = id; string name = devs[id];
-      worker = new Thread(() => Run(idCopy, name)) { IsBackground = true, Name = "Lore music capture", Priority = ThreadPriority.AboveNormal };
+      worker = new Thread(() => { if (name == ProcLoop.DeviceName) RunDirect(); else Run(idCopy, name); }) { IsBackground = true, Name = "Lore music capture", Priority = ThreadPriority.AboveNormal };
       worker.Start();
       WriteState(devs);
       BardApp.Log("Lore's music: recording \"" + name + "\" for the voice channel.");
@@ -123,6 +127,22 @@ public static class Audio {
       if (using_ != null) BardApp.Log("Lore's music: stopped.");
       using_ = null; sink = null;
       WriteState(null);
+    }
+  }
+
+  // Whether Lore's music comes straight from Pocket Bard (picked, or Automatic with no virtual cable).
+  public static bool DirectSelected() {
+    try { var devs = Devices(); int i = Pick(devs, Chosen); return i >= 0 && devs[i] == ProcLoop.DeviceName; } catch { return false; }
+  }
+
+  // Pocket Bard straight from Windows (ProcLoop.cs): same pipe, same format.
+  static void RunDirect() {
+    try {
+      ProcLoop.Capture(() => running, (buf, n) => { var s = sink; if (s != null) { s.Write(buf, 0, n); s.Flush(); } },
+        (msg) => { error = msg; WriteState(null); });
+    } catch (Exception e) {
+      error = "The ears stopped taking audio (" + e.Message + ")"; running = false; BardApp.Log("Lore's music: " + error + ".");
+      using_ = null; WriteState(null);
     }
   }
 
@@ -177,7 +197,8 @@ public static class Audio {
   public static void WriteState(List<string> devs) {
     try {
       Directory.CreateDirectory(Ears.DataDir);
-      var o = new Dictionary<string, object> { { "devices", devs ?? Devices() }, { "using", using_ }, { "error", error }, { "chosen", Chosen }, { "chosenAt", chosenAt }, { "at", DateTime.UtcNow.ToString("o") } };
+      var o = new Dictionary<string, object> { { "devices", devs ?? Devices() }, { "using", using_ }, { "error", error }, { "chosen", Chosen }, { "chosenAt", chosenAt },
+        { "direct", ProcLoop.Supported }, { "listen", ProcLoop.Listen }, { "listenAt", ProcLoop.ListenAt }, { "at", DateTime.UtcNow.ToString("o") } };
       File.WriteAllText(StateFile, new JavaScriptSerializer().Serialize(o), new UTF8Encoding(false));
     } catch { }
   }

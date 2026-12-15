@@ -100,3 +100,20 @@ test("attach subscribes once: a second ready (from subscribing) doesn't subscrib
   m.attach(conn); m.attach(conn);
   assert.equal(subs, 1);
 });
+
+test("listen: Initia's 'Hear Pocket Bard on this computer' goes to Lore Desktop; its answer shows in the status", async () => {
+  const { writeFileSync, mkdtempSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const file = join(mkdtempSync(join(tmpdir(), "music-")), "audio.json");
+  writeFileSync(file, JSON.stringify({ devices: ["Pocket Bard (direct)"], chosen: "", chosenAt: 0, direct: true, listen: false, listenAt: 5 }));
+  const asks = [];
+  const m = new Music({ bard: (o) => asks.push(o), stateFile: file });
+  m.set({ listen: true, listenAt: 7000 });
+  assert.deepEqual(asks.at(-1), { music: "listen", on: true, at: 7000 });
+  m.set({ volume: 30 });
+  assert.equal(asks.filter((a) => a.music === "listen").length, 1); // only when asked
+  const s = m.status();
+  assert.equal(s.direct, true); assert.equal(s.listen, false);
+  clearInterval(m.timer);
+});
