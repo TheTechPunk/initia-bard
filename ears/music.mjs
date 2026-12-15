@@ -82,6 +82,16 @@ export class Music {
     if (m.duck != null) this.cfg.duck = !!m.duck;
     // "Hear Pocket Bard on this computer" (Pocket Bard direct only): Lore Desktop keeps it; newest pick wins there.
     if (m.listen != null) this.bard({ music: "listen", on: !!m.listen, at: Number(m.listenAt) || Date.now() });
+    // Direct capture, per app (Pocket Bard, Spotify): send it to the channel (capture) and hear it there (listen).
+    if (m.sources && typeof m.sources === "object") {
+      for (const [key, v] of Object.entries(m.sources)) {
+        if (!/^[a-z]{1,16}$/.test(key) || !v || typeof v !== "object") continue;
+        const ask = { music: "source", key, at: Number(m.sourcesAt) || Date.now() };
+        if (v.capture != null) ask.capture = !!v.capture;
+        if (v.listen != null) ask.listen = !!v.listen;
+        if (ask.capture != null || ask.listen != null) this.bard(ask);
+      }
+    }
     if (prev.on !== this.cfg.on) this.log(this.cfg.on ? `Music on (volume ${this.cfg.volume})` : "Music off");
     // A different device: record the new one.
     if (this.capturing && prev.device !== this.cfg.device) { this.bard({ music: "start", device: this.cfg.device, at: this.deviceAt }); this.later(); }
@@ -200,6 +210,18 @@ export class Music {
       deviceAt: this.deviceAt, chosen: a.chosen ?? null, using: a.using || null, devices: Array.isArray(a.devices) ? a.devices.slice(0, 40).map((d) => String(d).slice(0, 60)) : [],
       error: a.error || null, dropped: this.src?.dropped || 0,
       direct: !!a.direct, listen: a.listen == null ? null : !!a.listen,
+      sources: sourcesOf(a.sources),
     };
   }
+}
+
+// Lore Desktop's per-app switches (audio.json "sources"), trimmed for Initia.
+export function sourcesOf(src) {
+  if (!src || typeof src !== "object") return null;
+  const out = {};
+  for (const [key, v] of Object.entries(src).slice(0, 8)) {
+    if (!/^[a-z]{1,16}$/.test(key) || !v || typeof v !== "object") continue;
+    out[key] = { label: String(v.label || key).slice(0, 40), capture: v.capture !== false, listen: v.listen !== false, problem: v.problem ? String(v.problem).slice(0, 160) : null };
+  }
+  return out;
 }

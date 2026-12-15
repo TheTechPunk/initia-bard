@@ -135,7 +135,7 @@ public static class Audio {
     try { var devs = Devices(); int i = Pick(devs, Chosen); return i >= 0 && devs[i] == ProcLoop.DeviceName; } catch { return false; }
   }
 
-  // Pocket Bard straight from Windows (ProcLoop.cs): same pipe, same format.
+  // Pocket Bard and Spotify straight from Windows (ProcLoop.cs), mixed: same pipe, same format.
   static void RunDirect() {
     try {
       ProcLoop.Capture(() => running, (buf, n) => { var s = sink; if (s != null) { s.Write(buf, 0, n); s.Flush(); } },
@@ -193,12 +193,20 @@ public static class Audio {
     }
   }
 
+  // Each app the direct capture can send (ProcLoop.Sources): its switches, and whether it's open and recording.
+  static Dictionary<string, object> SourcesState() {
+    var o = new Dictionary<string, object>();
+    foreach (var s in ProcLoop.Sources)
+      o[s.Key] = new Dictionary<string, object> { { "label", s.Label }, { "capture", s.Capture }, { "listen", s.Listen }, { "at", s.At }, { "problem", s.Problem } };
+    return o;
+  }
+
   // What the ears show Initia: the device list, what's recording, and the last problem.
   public static void WriteState(List<string> devs) {
     try {
       Directory.CreateDirectory(Ears.DataDir);
       var o = new Dictionary<string, object> { { "devices", devs ?? Devices() }, { "using", using_ }, { "error", error }, { "chosen", Chosen }, { "chosenAt", chosenAt },
-        { "direct", ProcLoop.Supported }, { "listen", ProcLoop.Listen }, { "listenAt", ProcLoop.ListenAt }, { "at", DateTime.UtcNow.ToString("o") } };
+        { "direct", ProcLoop.Supported }, { "listen", ProcLoop.Listen }, { "listenAt", ProcLoop.ListenAt }, { "sources", SourcesState() }, { "at", DateTime.UtcNow.ToString("o") } };
       File.WriteAllText(StateFile, new JavaScriptSerializer().Serialize(o), new UTF8Encoding(false));
     } catch { }
   }

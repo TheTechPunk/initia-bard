@@ -240,14 +240,22 @@ partial class BardApp : ApplicationContext {
     if (devs.Count == 0) parent.DropDownItems.Add(new ToolStripMenuItem("No recording devices found") { Enabled = false });
     if (chosen != "" && !devs.Any(d => Audio.Pick(new List<string> { d }, chosen) == 0))
       parent.DropDownItems.Add(new ToolStripMenuItem("Saved: " + chosen + " (not plugged in)") { Checked = true, Enabled = false });
-    // Pocket Bard (direct) only: hear it here too, or only in the voice channel (ProcLoop.cs).
+    // Direct only (ProcLoop.cs): which apps go to the voice channel, and whether each is heard here too.
     if (ProcLoop.Supported) {
-      parent.DropDownItems.Add(new ToolStripSeparator());
       bool direct = Audio.DirectSelected();
-      var hear = new ToolStripMenuItem("Hear Pocket Bard on this computer") { Checked = ProcLoop.Listen, Enabled = direct,
-        ToolTipText = direct ? "Untick: Pocket Bard goes quiet here and still plays in the voice channel" : "Works when Lore's music comes from Pocket Bard (direct)" };
-      hear.Click += delegate { ProcLoop.SetListen(!ProcLoop.Listen, true); };
-      parent.DropDownItems.Add(hear);
+      string why = "Works when Lore's music comes from Pocket Bard (direct)";
+      foreach (var s in ProcLoop.Sources) {
+        var src = s;
+        parent.DropDownItems.Add(new ToolStripSeparator());
+        var send = new ToolStripMenuItem("Send " + src.Label + " to the voice channel") { Checked = src.Capture, Enabled = direct,
+          ToolTipText = direct ? "Untick: Lore stops playing " + src.Label + " to Discord" : why };
+        send.Click += delegate { ProcLoop.Set(src, !src.Capture, null, true); };
+        parent.DropDownItems.Add(send);
+        var hear = new ToolStripMenuItem("Hear " + src.Label + " on this computer") { Checked = src.Listen, Enabled = direct && src.Capture,
+          ToolTipText = direct ? "Untick: " + src.Label + " goes quiet here and still plays in the voice channel" : why };
+        hear.Click += delegate { ProcLoop.Set(src, null, !src.Listen, true); };
+        parent.DropDownItems.Add(hear);
+      }
     }
   }
 

@@ -130,6 +130,11 @@ public static class Ears {
       else if (music == "stop") Audio.Stop();
       else if (music == "devices") Audio.WriteState(null);
       else if (music == "listen") ProcLoop.SetListen(!string.Equals(Initia.S(m, "on"), "false", StringComparison.OrdinalIgnoreCase), false, at);
+      else if (music == "source") {
+        // One app's switches from Initia's page: {key:"pb"|"spotify", capture?, listen?} (ProcLoop.cs).
+        Func<string, bool?> flag = (k) => { var v = Initia.S(m, k); return v == null ? (bool?)null : !string.Equals(v, "false", StringComparison.OrdinalIgnoreCase); };
+        ProcLoop.Set(ProcLoop.Find(Initia.S(m, "key")), flag("capture"), flag("listen"), false, at);
+      }
     } catch (Exception e) { BardApp.Log("Lore's ears: bad request (" + e.Message + ")."); }
   }
 
