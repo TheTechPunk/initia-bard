@@ -2,9 +2,13 @@
 // Windows 10 2004+ / 11 can record one app's own sound ("process loopback", ActivateAudioInterfaceAsync with
 // VAD\Process_Loopback), so Lore taps Pocket Bard itself and pipes it to the ears like the cable recording (Audio.cs).
 // It shows up as the recording "device" "Pocket Bard (direct)", and Automatic uses it when there's no virtual cable.
+// Spotify comes along the same way (Director, 2026-12-15: "Hey Lore, pump up the jam" plays on Spotify, and in person
+// both the room and Discord must hear both apps): each app has its own capture thread and the two are mixed into
+// 20 ms frames. Each app has two switches, "send to the voice channel" (capture) and "hear on this computer" (listen),
+// both on by default.
 //
-// "Hear Pocket Bard on this computer" (listen): Windows applies the app's volume-mixer level BEFORE the capture, so a
-// plain mute would silence Discord too. Listen off sets Pocket Bard's level near zero instead and the capture is
+// "Hear ... on this computer" (listen): Windows applies the app's volume-mixer level BEFORE the capture, so a
+// plain mute would silence Discord too. Listen off sets the app's level near zero instead and the capture is
 // captured as 32-bit float and turned back up by 1/level, so the voice channel keeps full quality. Listen only acts
 // while Lore's music device is the direct one (a Wave Link or cable route would otherwise go quiet as well).
 using System;
@@ -24,35 +28,83 @@ public static class ProcLoop {
   // Process loopback arrived in Windows 10 2004 (build 19041). .NET 8 reports the real build.
   public static bool Supported { get { return Environment.OSVersion.Platform == PlatformID.Win32NT && Environment.OSVersion.Version.Major >= 10 && Environment.OSVersion.Version.Build >= 19041; } }
 
+  // ---------------- Sources: which apps go to the voice channel ----------------
+  // Pocket Bard and Spotify ("Hey Lore, pump up the jam" plays on Spotify). Each can be sent to the channel or not
+  // (capture) and heard on this computer or not (listen). Pocket Bard keeps its old settings file.
+  public static readonly LoopSource Pb = new LoopSource("pb", "Pocket Bard", "Pocket Bard", "music-listen.json");
+  public static readonly LoopSource Spotify = new LoopSource("spotify", "Spotify", "Spotify", "music-spotify.json");
+  public static readonly LoopSource[] Sources = { Pb, Spotify };
+  public static LoopSource Find(string key) { foreach (var s in Sources) if (string.Equals(s.Key, key, StringComparison.OrdinalIgnoreCase)) return s; return null; }
+
   // ---------------- Capture ----------------
 
-  // Runs until keepGoing() is false. write(buf, n) gets 48 kHz stereo 16-bit PCM (Audio.Rate/Channels); a throw there
-  // ends the capture. status(msg) reports a problem (null = fine). Waits for Pocket Bard when it isn't open and follows
-  // it across restarts. Quiet stretches are filled with silence, like a cable gives.
+  // Runs until keepGoing() is false. write(buf, n) gets 48 kHz stereo 16-bit PCM (Audio.Rate/Channels) in 20 ms frames,
+  // the sources mixed; a throw there ends the capture. status(msg) reports a problem (null = fine). Each source waits
+  // for its app and follows it across restarts. Quiet stretches are silence, like a cable gives.
   public static void Capture(Func<bool> keepGoing, Action<byte[], int> write, Action<string> status) {
     string last = "";
-    Action<string> say = (m) => { if ((m ?? "") != last) { last = m ?? ""; status(m); if (m != null) BardApp.Log("Lore's music: " + m + "."); } };
-    var silence = new byte[Audio.FrameBytes * 5]; // 100 ms
+    Action report = () => {
+      var parts = new List<string>();
+      foreach (var s in Sources) { var m = s.Problem; if (m != null) parts.Add(m); }
+      string msg = parts.Count == 0 ? null : string.Join("; ", parts);
+      if ((msg ?? "") != last) { last = msg ?? ""; status(msg); }
+    };
+    var threads = new List<Thread>();
+    foreach (var s in Sources) {
+      var src = s;
+      src.Reset();
+      var t = new Thread(() => Feed(src, keepGoing)) { IsBackground = true, Name = "Lore music: " + src.Label, Priority = ThreadPriority.AboveNormal };
+      threads.Add(t); t.Start();
+    }
+    try {
+      var frame = new float[FrameSamples];
+      var outBuf = new byte[Audio.FrameBytes];
+      var clock = Stopwatch.StartNew(); long sent = 0, nextReport = 0;
+      while (keepGoing()) {
+        long due = clock.ElapsedMilliseconds / 20;
+        if (due - sent > 10) sent = due - 1; // fell far behind (the PC slept): no burst of old frames
+        while (sent < due && keepGoing()) {
+          Array.Clear(frame, 0, frame.Length);
+          foreach (var s in Sources) s.PullInto(frame);
+          ToPcm16(frame, frame.Length, 1f, outBuf);
+          write(outBuf, outBuf.Length);
+          sent++;
+        }
+        if (clock.ElapsedMilliseconds >= nextReport) { nextReport = clock.ElapsedMilliseconds + 500; report(); }
+        Thread.Sleep(4);
+      }
+    } finally {
+      foreach (var t in threads) t.Join(2000);
+    }
+  }
+  public const int FrameSamples = Audio.Rate / 50 * Audio.Channels; // one 20 ms frame, both channels
+
+  // One app's capture loop: records it while its switch is on, else waits.
+  static void Feed(LoopSource src, Func<bool> keepGoing) {
     while (keepGoing()) {
-      var pb = MainProcess();
-      if (pb == null) {
-        say("Pocket Bard isn't open: Lore starts playing it as soon as it is");
-        for (int i = 0; i < 10 && keepGoing(); i++) { write(silence, silence.Length); Thread.Sleep(100); }
+      if (!src.Capture) { src.Problem = null; src.Reset(); Thread.Sleep(200); continue; }
+      var p = MainProcess(src.ProcessName);
+      if (p == null) {
+        // Pocket Bard is the music, so its absence is worth a word; Spotify is only there for the odd song.
+        src.Problem = src.Key == "pb" ? "Pocket Bard isn't open: Lore starts playing it as soon as it is" : null;
+        for (int i = 0; i < 10 && keepGoing(); i++) Thread.Sleep(100);
         continue;
       }
       try {
-        RunOne(pb, keepGoing, write, () => say(null));
-      } catch (Exception e) when (!(e is IOException) && !(e is ObjectDisposedException)) {
-        say("Couldn't record Pocket Bard (" + e.Message + ")");
-        for (int i = 0; i < 30 && keepGoing(); i++) { write(silence, silence.Length); Thread.Sleep(100); }
-      } finally { try { pb.Dispose(); } catch { } }
+        RunOne(src, p, keepGoing);
+      } catch (Exception e) {
+        src.Problem = "Couldn't record " + src.Label + " (" + e.Message + ")";
+        BardApp.Log("Lore's music: " + src.Problem + ".");
+        for (int i = 0; i < 30 && keepGoing(); i++) Thread.Sleep(100);
+      } finally { src.Reset(); try { p.Dispose(); } catch { } }
     }
   }
 
-  // Pocket Bard's main process (the one with the window), else any.
-  static Process MainProcess() {
+  // The app's main process (the one with the window), else any. Process loopback includes its child processes
+  // (Spotify plays from a helper process).
+  static Process MainProcess(string name) {
     Process any = null, main = null;
-    foreach (var p in Process.GetProcessesByName("Pocket Bard")) {
+    foreach (var p in Process.GetProcessesByName(name)) {
       bool keep = false;
       try { if (main == null && p.MainWindowHandle != IntPtr.Zero) { main = p; keep = true; } } catch { }
       if (!keep && any == null) { any = p; keep = true; }
@@ -62,8 +114,8 @@ public static class ProcLoop {
     return any;
   }
 
-  static void RunOne(Process pb, Func<bool> keepGoing, Action<byte[], int> write, Action ok) {
-    IAudioClient client = Activate((uint)pb.Id);
+  static void RunOne(LoopSource src, Process app, Func<bool> keepGoing) {
+    IAudioClient client = Activate((uint)app.Id);
     IAudioCaptureClient cap = null;
     var ev = new AutoResetEvent(false);
     try {
@@ -71,47 +123,44 @@ public static class ProcLoop {
       int hr = Init(client, true);
       if (hr != 0) {
         // Some builds may refuse float here: 16-bit still works, but listen off would cost quality.
-        Marshal.ReleaseComObject(client); client = Activate((uint)pb.Id);
+        Marshal.ReleaseComObject(client); client = Activate((uint)app.Id);
         hr = Init(client, false); isFloat = false;
         if (hr != 0) throw new Exception("Windows refused the capture format (0x" + hr.ToString("X8") + ")");
-        BardApp.Log("Lore's music: Pocket Bard captured as 16-bit (float refused).");
+        BardApp.Log("Lore's music: " + src.Label + " captured as 16-bit (float refused).");
       }
       Check(client.SetEventHandle(ev.SafeWaitHandle.DangerousGetHandle()), "SetEventHandle");
       object o; Guid iid = typeof(IAudioCaptureClient).GUID;
       Check(client.GetService(ref iid, out o), "GetService");
       cap = (IAudioCaptureClient)o;
       Check(client.Start(), "Start");
-      BardApp.Log("Lore's music: recording Pocket Bard directly (process " + pb.Id + (isFloat ? ", float" : "") + ").");
-      ok();
-      var silence = new byte[Audio.FrameBytes * 5];
-      byte[] outBuf = new byte[Audio.FrameBytes * 10];
-      float[] fl = new float[0];
-      var gainClock = Stopwatch.StartNew(); float gain = Gain(pb.Id); long nextExitCheck = 1000;
-      while (keepGoing()) {
-        if (!ev.WaitOne(100)) {
-          write(silence, silence.Length); // nothing playing: keep the stream going like a cable would
-        }
-        if (gainClock.ElapsedMilliseconds >= nextExitCheck) {
-          nextExitCheck = gainClock.ElapsedMilliseconds + 1000;
-          if (pb.HasExited) return; // reopened Pocket Bard: the outer loop finds the new one
-          gain = Gain(pb.Id);
+      BardApp.Log("Lore's music: recording " + src.Label + " directly (process " + app.Id + (isFloat ? ", float" : "") + ").");
+      src.Problem = null;
+      float[] fl = new float[0]; short[] sh = new short[0];
+      var clock = Stopwatch.StartNew(); float gain = src.Gain(); long nextCheck = 1000;
+      while (keepGoing() && src.Capture) {
+        ev.WaitOne(100);
+        if (clock.ElapsedMilliseconds >= nextCheck) {
+          nextCheck = clock.ElapsedMilliseconds + 1000;
+          if (app.HasExited) return; // reopened: the outer loop finds the new one
+          gain = src.Gain();
         }
         uint packet;
         while (keepGoing() && cap.GetNextPacketSize(out packet) == 0 && packet > 0) {
           IntPtr data; uint frames, flags; ulong pos, qpc;
           Check(cap.GetBuffer(out data, out frames, out flags, out pos, out qpc), "GetBuffer");
-          int samples = (int)frames * Audio.Channels, bytes = samples * 2;
-          if (outBuf.Length < bytes) outBuf = new byte[bytes];
-          if ((flags & 0x2) != 0 || data == IntPtr.Zero) Array.Clear(outBuf, 0, bytes); // AUDCLNT_BUFFERFLAGS_SILENT
+          int samples = (int)frames * Audio.Channels;
+          if (fl.Length < samples) fl = new float[samples];
+          if ((flags & 0x2) != 0 || data == IntPtr.Zero) Array.Clear(fl, 0, samples); // AUDCLNT_BUFFERFLAGS_SILENT
           else if (isFloat) {
-            if (fl.Length < samples) fl = new float[samples];
             Marshal.Copy(data, fl, 0, samples);
-            ToPcm16(fl, samples, gain, outBuf);
+            for (int i = 0; i < samples; i++) fl[i] *= gain;
           } else {
-            Marshal.Copy(data, outBuf, 0, bytes);
+            if (sh.Length < samples) sh = new short[samples];
+            Marshal.Copy(data, sh, 0, samples);
+            for (int i = 0; i < samples; i++) fl[i] = sh[i] / 32768f;
           }
           cap.ReleaseBuffer(frames);
-          write(outBuf, bytes);
+          src.Push(fl, samples);
         }
       }
     } finally {
@@ -131,12 +180,11 @@ public static class ProcLoop {
     }
   }
 
-  // What brings Pocket Bard's own volume-mixer level back to full in the voice channel.
+  // What brings an app's own volume-mixer level back to full in the voice channel.
   public static float GainFor(float level) {
     if (level <= 0f) return 1f; // muted on purpose (or unknown): nothing to turn up
     return Math.Min(MaxGain, 1f / Math.Max(level, 1f / MaxGain));
   }
-  static float Gain(int pid) { float lv = PbLevel(); return lv < 0 ? 1f : GainFor(lv); }
 
   static int Init(IAudioClient c, bool isFloat) {
     var fmt = new WAVEFORMATEX { wFormatTag = (ushort)(isFloat ? 3 : 1), nChannels = Audio.Channels, nSamplesPerSec = Audio.Rate,
@@ -172,97 +220,80 @@ public static class ProcLoop {
 
   static void Check(int hr, string what) { if (hr != 0) throw new Exception(what + " failed (0x" + hr.ToString("X8") + ")"); }
 
-  // ---------------- Listen: hear Pocket Bard on this computer or not ----------------
+  // ---------------- Listen: hear each app on this computer or not ----------------
 
-  static string ListenFile { get { return Path.Combine(Setup.Home, "music-listen.json"); } }
   static readonly object lgate = new object();
-  static bool lLoaded, listen = true; static long listenAt; static float restoreLevel = 1f;
   static Timer keeper;
 
-  public static bool Listen { get { LoadListen(); return listen; } }
-  public static long ListenAt { get { LoadListen(); return listenAt; } }
+  // Pocket Bard's settings under their old names (the tray, audio.json and Initia's page used these first).
+  public static bool Listen { get { return Pb.Listen; } }
+  public static long ListenAt { get { return Pb.At; } }
+  public static void SetListen(bool on, bool fromTray, long at = 0) { Set(Pb, null, on, fromTray, at); }
 
-  static void LoadListen() {
-    if (lLoaded) return; lLoaded = true;
-    try {
-      if (!File.Exists(ListenFile)) return;
-      var d = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(ListenFile));
-      listen = (Initia.S(d, "listen") ?? "true") != "false";
-      long.TryParse(Initia.S(d, "at") ?? "0", out listenAt);
-      float r; if (float.TryParse(Initia.S(d, "restore") ?? "1", System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out r) && r > QuietLevel * 2 && r <= 1f) restoreLevel = r;
-    } catch { }
-  }
-  static void SaveListen() {
-    try {
-      Directory.CreateDirectory(Setup.Home);
-      File.WriteAllText(ListenFile, new JavaScriptSerializer().Serialize(new Dictionary<string, object> {
-        { "listen", listen ? "true" : "false" }, { "at", listenAt.ToString() }, { "restore", restoreLevel.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) } }), new UTF8Encoding(false));
-    } catch (Exception e) { BardApp.Log("Lore's music: couldn't save the listen setting (" + e.Message + ")."); }
-  }
-
-  // fromTray: ticked in Lore's tray (Initia hears about it through audio.json); else Initia's page sent it at `at` (Unix ms).
-  // Newest wins, like the device pick.
-  public static void SetListen(bool on, bool fromTray, long at = 0) {
-    lock (lgate) {
-      LoadListen();
-      if (!fromTray && at < listenAt) return;
-      long when = fromTray ? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() : at;
-      bool changed = on != listen;
-      listen = on; listenAt = when;
-      SaveListen();
-      if (changed) BardApp.Log("Lore's music: " + (on ? "Pocket Bard plays on this computer too" : "Pocket Bard quiet on this computer (still in the voice channel)") + (fromTray ? " (tray)." : " (Initia)."));
-    }
+  // capture/listen null = leave as is. fromTray: changed in Lore's tray (Initia hears about it through audio.json);
+  // else Initia's page sent it at `at` (Unix ms). Newest wins, like the device pick.
+  public static void Set(LoopSource src, bool? capture, bool? listen, bool fromTray, long at = 0) {
+    if (src == null) return;
+    string said = src.Set(capture, listen, fromTray, at);
+    if (said != null) BardApp.Log("Lore's music: " + said + (fromTray ? " (tray)." : " (Initia)."));
     ApplyListen();
     Audio.WriteState(null);
   }
 
-  // Puts Pocket Bard's level where the listen setting wants it. Off acts only while the direct capture is Lore's music
-  // device; anything else gets the level back. Runs on a pool thread (Core Audio is happiest off the UI thread).
+  // Puts each app's level where its listen setting wants it. Off acts only while the direct capture is Lore's music
+  // device and that app is being sent; anything else gets the level back. Runs on a pool thread.
   public static void ApplyListen() {
     if (!Supported) return;
     ThreadPool.QueueUserWorkItem(_ => {
-      try {
-        lock (lgate) {
-          LoadListen();
-          bool quiet = !listen && Audio.DirectSelected();
-          float lv = PbLevel();
-          if (lv < 0) return; // Pocket Bard isn't making a sound session yet: the keeper tries again
-          if (quiet && lv > QuietLevel * 1.5f) {
-            restoreLevel = Math.Min(1f, lv); SaveListen();
-            SetPbLevel(QuietLevel);
-          } else if (!quiet && lv <= QuietLevel * 1.5f && lv > 0f) {
-            SetPbLevel(restoreLevel);
+      bool direct = Audio.DirectSelected();
+      foreach (var src in Sources) {
+        try {
+          lock (lgate) {
+            bool quiet = !src.Listen && src.Capture && direct;
+            float lv = Level(src.ProcessName);
+            if (lv < 0) continue; // the app isn't making a sound session yet: the keeper tries again
+            if (quiet && lv > QuietLevel * 1.5f) {
+              src.Restore = Math.Min(1f, lv);
+              SetLevel(src.ProcessName, QuietLevel);
+            } else if (!quiet && lv <= QuietLevel * 1.5f && lv > 0f) {
+              SetLevel(src.ProcessName, src.Restore);
+            }
           }
-        }
-      } catch (Exception e) { BardApp.Log("Lore's music: couldn't set Pocket Bard's volume (" + e.Message + ")."); }
+        } catch (Exception e) { BardApp.Log("Lore's music: couldn't set " + src.Label + "'s volume (" + e.Message + ")."); }
+      }
     });
   }
 
-  // Keeps the level right when Pocket Bard (re)starts or a device changes; every 3 s.
+  // Keeps the levels right when an app (re)starts or a device changes; every 3 s.
   public static void StartKeeper() { if (Supported && keeper == null) keeper = new Timer(_ => ApplyListen(), null, 2000, 3000); }
 
-  // Quitting Lore: give Pocket Bard its sound back (nobody else will turn it up again).
+  // Quitting Lore: give each app its sound back (nobody else will turn it up again).
   public static void Shutdown() {
     var k = keeper; keeper = null; if (k != null) k.Dispose();
     if (!Supported) return;
-    try { lock (lgate) { LoadListen(); float lv = PbLevel(); if (lv >= 0 && lv <= QuietLevel * 1.5f && lv > 0f) SetPbLevel(restoreLevel); } } catch { }
+    foreach (var src in Sources) {
+      try { lock (lgate) { float lv = Level(src.ProcessName); if (lv >= 0 && lv <= QuietLevel * 1.5f && lv > 0f) SetLevel(src.ProcessName, src.Restore); } } catch { }
+    }
   }
 
-  // Pocket Bard's volume-mixer level (0-1), the loudest of its sessions on any playback device; -1 = no session yet.
-  public static float PbLevel() {
+  // Pocket Bard's volume-mixer level (0-1); see Level.
+  public static float PbLevel() { return Level(Pb.ProcessName); }
+
+  // An app's volume-mixer level (0-1), the loudest of its sessions on any playback device; -1 = no session yet.
+  public static float Level(string process) {
     float best = -1f;
-    foreach (var v in PbVolumes()) { try { float x; if (v.GetMasterVolume(out x) == 0) best = Math.Max(best, x); } catch { } finally { Marshal.ReleaseComObject(v); } }
+    foreach (var v in Volumes(process)) { try { float x; if (v.GetMasterVolume(out x) == 0) best = Math.Max(best, x); } catch { } finally { Marshal.ReleaseComObject(v); } }
     return best;
   }
-  static void SetPbLevel(float level) {
+  static void SetLevel(string process, float level) {
     Guid ctx = Guid.Empty;
-    foreach (var v in PbVolumes()) { try { v.SetMasterVolume(level, ref ctx); } catch { } finally { Marshal.ReleaseComObject(v); } }
+    foreach (var v in Volumes(process)) { try { v.SetMasterVolume(level, ref ctx); } catch { } finally { Marshal.ReleaseComObject(v); } }
   }
 
-  static List<ISimpleAudioVolume> PbVolumes() {
+  static List<ISimpleAudioVolume> Volumes(string process) {
     var list = new List<ISimpleAudioVolume>();
     var pids = new HashSet<uint>();
-    foreach (var p in Process.GetProcessesByName("Pocket Bard")) { try { pids.Add((uint)p.Id); } catch { } p.Dispose(); }
+    foreach (var p in Process.GetProcessesByName(process)) { try { pids.Add((uint)p.Id); } catch { } p.Dispose(); }
     if (pids.Count == 0) return list;
     var en = (IMMDeviceEnumerator)new MMDeviceEnumeratorCom();
     try {
@@ -394,5 +425,89 @@ public static class ProcLoop {
   interface ISimpleAudioVolume {
     [PreserveSig] int SetMasterVolume(float level, ref Guid ctx);
     [PreserveSig] int GetMasterVolume(out float level);
+  }
+}
+
+// One app Lore can send to the voice channel straight from Windows (ProcLoop.cs): its two switches, saved in its own
+// file, and a short buffer between its capture thread and the mixer.
+public sealed class LoopSource {
+  public readonly string Key, ProcessName, Label;
+  readonly string file;
+  public LoopSource(string key, string process, string label, string file) { Key = key; ProcessName = process; Label = label; this.file = file; }
+
+  // ---- settings: both on by default (in person, the room hears the speakers and Discord hears Lore) ----
+  readonly object g = new object();
+  bool loaded, capture = true, listen = true; long at; float restore = 1f;
+  public volatile string Problem;
+  string Path_ { get { return Path.Combine(Setup.Home, file); } }
+  public bool Capture { get { lock (g) { Load(); return capture; } } }
+  public bool Listen { get { lock (g) { Load(); return listen; } } }
+  public long At { get { lock (g) { Load(); return at; } } }
+  public float Restore { get { lock (g) { Load(); return restore; } } set { lock (g) { Load(); if (value > ProcLoop.QuietLevel * 2 && value <= 1f && Math.Abs(value - restore) > 0.001f) { restore = value; Save(); } } } }
+
+  void Load() {
+    if (loaded) return; loaded = true;
+    try {
+      if (!File.Exists(Path_)) return;
+      var d = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(Path_));
+      capture = (Initia.S(d, "capture") ?? "true") != "false";
+      listen = (Initia.S(d, "listen") ?? "true") != "false";
+      long.TryParse(Initia.S(d, "at") ?? "0", out at);
+      float r; if (float.TryParse(Initia.S(d, "restore") ?? "1", System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out r) && r > ProcLoop.QuietLevel * 2 && r <= 1f) restore = r;
+    } catch { }
+  }
+  void Save() {
+    try {
+      Directory.CreateDirectory(Setup.Home);
+      File.WriteAllText(Path_, new JavaScriptSerializer().Serialize(new Dictionary<string, object> {
+        { "capture", capture ? "true" : "false" }, { "listen", listen ? "true" : "false" }, { "at", at.ToString() },
+        { "restore", restore.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) } }), new UTF8Encoding(false));
+    } catch (Exception e) { BardApp.Log("Lore's music: couldn't save the " + Label + " settings (" + e.Message + ")."); }
+  }
+
+  // Returns what changed, for the log (null = nothing). Initia's older picks lose to a newer one from anywhere.
+  public string Set(bool? cap, bool? lis, bool fromTray, long when) {
+    lock (g) {
+      Load();
+      if (!fromTray && when < at) return null;
+      at = fromTray ? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() : when;
+      var said = new List<string>();
+      if (cap.HasValue && cap.Value != capture) { capture = cap.Value; said.Add(capture ? Label + " goes to the voice channel" : Label + " kept out of the voice channel"); }
+      if (lis.HasValue && lis.Value != listen) { listen = lis.Value; said.Add(listen ? Label + " plays on this computer too" : Label + " quiet on this computer (still in the voice channel)"); }
+      Save();
+      return said.Count == 0 ? null : string.Join(", ", said);
+    }
+  }
+
+  public float Gain() { float lv = ProcLoop.Level(ProcessName); return lv < 0 ? 1f : ProcLoop.GainFor(lv); }
+
+  // ---- buffer: the capture pushes, the mixer pulls 20 ms at a time ----
+  const int Cap = Audio.Rate * Audio.Channels;                 // 1 s of room
+  const int Keep = Audio.Rate / 5 * Audio.Channels;            // more than 200 ms waiting: drop the oldest
+  const int Prime = Audio.Rate / 25 * Audio.Channels;          // start (again) with 40 ms in hand, so small jitters don't click
+  readonly float[] ring = new float[Cap];
+  int head, count; bool primed;
+  readonly object rg = new object();
+
+  public void Reset() { lock (rg) { head = 0; count = 0; primed = false; } }
+  public int Buffered { get { lock (rg) return count; } }
+
+  public void Push(float[] s, int n) {
+    lock (rg) {
+      for (int i = 0; i < n; i++) { ring[(head + count) % Cap] = s[i]; if (count < Cap) count++; else head = (head + 1) % Cap; }
+      if (count > Keep) { int drop = count - Keep; drop -= drop % Audio.Channels; head = (head + drop) % Cap; count -= drop; }
+      if (!primed && count >= Prime) primed = true;
+    }
+  }
+
+  // Adds up to acc.Length samples into acc (the mix). Short of a frame: plays what's there and waits to prime again.
+  public void PullInto(float[] acc) {
+    lock (rg) {
+      if (!primed) return;
+      int n = Math.Min(acc.Length, count);
+      for (int i = 0; i < n; i++) acc[i] += ring[(head + i) % Cap];
+      head = (head + n) % Cap; count -= n;
+      if (count == 0 && n < acc.Length) primed = false;
+    }
   }
 }

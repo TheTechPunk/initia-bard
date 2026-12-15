@@ -117,3 +117,21 @@ test("listen: Initia's 'Hear Pocket Bard on this computer' goes to Lore Desktop;
   assert.equal(s.direct, true); assert.equal(s.listen, false);
   clearInterval(m.timer);
 });
+
+test("sources: Initia's per-app switches (Pocket Bard, Spotify) go to Lore Desktop; its answer shows in the status", async () => {
+  const { writeFileSync, mkdtempSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const file = join(mkdtempSync(join(tmpdir(), "music-")), "audio.json");
+  writeFileSync(file, JSON.stringify({ devices: ["Pocket Bard (direct)"], direct: true,
+    sources: { pb: { label: "Pocket Bard", capture: true, listen: true }, spotify: { label: "Spotify", capture: false, listen: true, problem: null }, "BAD KEY": {} } }));
+  const asks = [];
+  const m = new Music({ bard: (o) => asks.push(o), stateFile: file });
+  m.set({ sources: { spotify: { capture: true }, pb: { listen: false }, "../x": { capture: true } }, sourcesAt: 9000 });
+  const src = asks.filter((a) => a.music === "source");
+  assert.deepEqual(src, [{ music: "source", key: "spotify", at: 9000, capture: true }, { music: "source", key: "pb", at: 9000, listen: false }]);
+  const s = m.status();
+  assert.deepEqual(Object.keys(s.sources), ["pb", "spotify"]);
+  assert.equal(s.sources.spotify.capture, false); assert.equal(s.sources.pb.listen, true);
+  clearInterval(m.timer);
+});
