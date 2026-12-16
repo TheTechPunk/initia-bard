@@ -55,7 +55,24 @@ public static class PocketBard {
     return null;
   }
   static PbNode NowPlayingBar() { return Find(n => n.Role == "label" && n.Children == 1 && n.Actions == "click"); }
-  static List<PbNode> Tiles() { return PbBridge.Nodes.Where(n => n.Role == "label" && n.Has("Scene options")).ToList(); }
+  static List<PbNode> Tiles() {
+    var t = PbBridge.Nodes.Where(n => n.Role == "label" && n.Has("Scene options")).ToList();
+    if (t.Count > 0) return t;
+    // Newer Pocket Bard library (CARDINAL, 15 Dec 2026: Type / Free / Status filters, no Scenes tab): items may not
+    // carry "Scene options". Anything named, clickable and below the filter row counts as an item for scrolling.
+    var filter = PbBridge.Nodes.Where(n => n.Role == "check box" && n.H > 0).ToList();
+    int below = filter.Count > 0 ? filter.Max(n => n.Y + n.H) : 0;
+    var bar = NowPlayingBar();
+    return PbBridge.Nodes.Where(n => !string.IsNullOrEmpty(n.Name) && n.Actions != "" && n.H > 0 && n.Y >= below
+      && n.Role != "check box" && n.Role != "page tab" && n.Role != "text" && n.Role != "push button" && (bar == null || n.Index != bar.Index)).ToList();
+  }
+  // One full dump of Pocket Bard's tree per run when a scene can't be found, so the next fix is built on facts.
+  static bool treeDumped;
+  static void DumpTree(string why) {
+    if (treeDumped) return; treeDumped = true;
+    var lines = PbBridge.Nodes.Take(250).Select(n => n.Depth + "|" + n.Role + "|" + n.Name + "|" + n.Actions + "|" + n.States + "|" + n.X + "," + n.Y + "," + n.W + "x" + n.H + "|c" + n.Children).ToList();
+    for (int i = 0; i < lines.Count; i += 15) Log("Tree (" + why + ") " + i + ": " + string.Join(" ; ", lines.Skip(i).Take(15)));
+  }
 
   // The slider that follows the "Intensity" label on the scene screen (JAB value 0.0-100.0, verified 2026-12-01).
   static int? LastIntensity;
@@ -284,7 +301,9 @@ public static class PocketBard {
       var tile = Tiles().FirstOrDefault(t => t.Name == scene);
       var chips = tile == null ? RevealTile(scene, hwnd) : null;
       if (chips != null) tile = Tiles().FirstOrDefault(t => t.Name == scene) ?? SearchHit(scene);
+      if (tile == null) { Walk(hwnd); tile = Find(n => n.Name == scene && n.Actions != "" && n.Role != "check box" && n.Role != "page tab" && n.Index != (NowPlayingBar() ?? new PbNode { Index = -1 }).Index); }
       if (tile == null) {
+        DumpTree("no '" + scene + "'");
         if (SearchFailed || searchBroken) throw new Exception("Couldn't find '" + scene + "' in Pocket Bard: its search box wouldn't take text and scrolling the library didn't show the tile. If it's downloaded, open it in Pocket Bard by hand once.");
         throw new Exception("Scene '" + scene + "' isn't in Pocket Bard's library (searched and scrolled). Download it in Pocket Bard first.");
       }
