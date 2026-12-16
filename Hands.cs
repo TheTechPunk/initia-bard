@@ -334,6 +334,15 @@ partial class BardApp {
       Log(Hands.On ? "Claude's hands: on (Claude can drive this computer)." : "Claude's hands: off.");
     };
     sm.Items.Add(item);
-    Hands.Start(() => initia);
+    // Before Lore has begun (setup not finished, e.g. Pocket Bard's bridge not found yet), the hands still work
+    // from the saved pairing key, so Claude can finish the setup itself.
+    Initia own = null; string ownKey = null;
+    Hands.Start(() => {
+      if (initia != null) return initia;
+      var s = Setup.Load(); var k = Setup.Unprotect(s.deviceKey);
+      if (k == null) return null;
+      if (own == null || k != ownKey) { own = new Initia(s.url, k); ownKey = k; }
+      return own;
+    });
   }
 }
