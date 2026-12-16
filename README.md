@@ -112,6 +112,15 @@ Initia Bard queues a short report in `%LOCALAPPDATA%\InitiaBard\errors-pending.j
 successful check-in. Lore reads them and tells you what to do. A report holds the error message, the app and
 Windows versions and what Pocket Bard was playing, never the device key or your files.
 
+## Claude's hands (the cloud test computer only)
+
+On the cloud test computer, and only there, right-click › Settings › **Let Claude drive this computer (test box
+only)**. Lore Desktop then takes jobs from Claude threads through Initia (`/bard/hands/*`, initia `src/hands.js`):
+screenshots, clicks, typing, keys, PowerShell, reading and writing files, listing and focusing windows. That lets
+Claude test the Codex and mods with no Claude app prompts. It is off by default (`hands.json`), asks before it turns
+on, and logs every job. **Never tick it on your own PC.** Claude's side: `tools/hands.sh` in the initia repo.
+Screenshots need an unlocked, connected desktop (a console session, not a disconnected Remote Desktop).
+
 ## Remove a computer
 
 Go to Initia › Settings › Music › **Remove**. That computer stops at once, and pairing it again gives it a new key.

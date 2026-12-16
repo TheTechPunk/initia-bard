@@ -138,6 +138,7 @@ partial class BardApp : ApplicationContext {
     sm.Items.Add("Copy diagnostics", null, delegate { CopyDiagnostics(); });
     sm.Items.Add("Export config...", null, delegate { ConfigTransfer.ExportWithDialog(); });
     sm.Items.Add("Import config...", null, delegate { if (ConfigTransfer.ImportWithDialog(null)) Restart(); });
+    AddHandsMenu(sm); // Hands.cs: Claude drives the cloud test box (off unless ticked there)
     AddInstallMenu(sm);
     // Settings stay here until the Config tab is final (Director, 2026-12-03); then a single "Config..." replaces them.
     menu.Items.Add(settingsItem);
