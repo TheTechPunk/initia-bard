@@ -150,7 +150,8 @@ public static class PocketBard {
       if (on.Count >= 2) break;
     }
     ClearChips(hwnd);
-    if (SearchFor(scene, hwnd)) return new List<string>();
+    if (!searchBroken && SearchFor(scene, hwnd)) return new List<string>();
+    if (SearchFailed) searchBroken = true; // the bridge can't type into this Pocket Bard: skip search until restart
     if (ScrollTo(scene, hwnd)) return new List<string>();
     return null;
   }
@@ -159,8 +160,25 @@ public static class PocketBard {
   // "weren't downloaded"): scroll the library list a step at a time and pick the tile once it's on screen.
   // Down to the end, then back up to the top, so a list left scrolled halfway still gets covered.
   public static bool Scrolled;
+  // A failed search can leave Pocket Bard on its search page (no library tiles), and a scene page has none either:
+  // Back out of a scene, then Discover -> Library -> Scenes puts the library grid on screen at the top.
+  static void LibraryGrid(long hwnd) {
+    Walk(hwnd);
+    if (Tiles().Count > 0) return;
+    if (SceneView()) try { Back(hwnd); } catch { }
+    var disc = Key("page tab|Discover");
+    if (disc != null) try { Press(disc, "the Discover tab", hwnd, () => { var d = Key("page tab|Discover"); return d != null && d.States.Contains("selected"); }); } catch { }
+    var lib = Key("page tab|Library");
+    if (lib != null) try { Press(lib, "the Library tab", hwnd, () => Key("page tab|Scenes") != null || Tiles().Count > 0); } catch { }
+    var tab = Key("page tab|Scenes");
+    if (tab != null && !tab.States.Contains("selected")) try { Press(tab, "the Scenes tab", hwnd, () => Tiles().Count > 0); } catch { }
+    var end = DateTime.Now.AddSeconds(2);
+    while (Tiles().Count == 0 && DateTime.Now < end) { PbBridge.Pump(250); Walk(hwnd); }
+    if (Tiles().Count == 0) Log("Scroll: still no tiles; screen shows: " + string.Join(" ; ", PbBridge.Nodes.Where(n => n.Has("click") || n.Role == "page tab" || n.Role == "text").Take(30).Select(n => n.Role + "|" + n.Name + "|" + n.Actions + "|" + n.States)));
+  }
   static bool ScrollTo(string scene, long hwnd) {
     Scrolled = true;
+    LibraryGrid(hwnd);
     foreach (int dir in new[] { 1, -1 }) {
       string last = null; int same = 0;
       for (int step = 0; step < 60; step++) {
@@ -186,7 +204,7 @@ public static class PocketBard {
   static bool searchLogged;
   // Prefer a field the bridge calls editable: a plain "text" node can be a read-only label, and filling that fails.
   static PbNode SearchField() { return Find(n => (n.Role == "text" || n.Role == "edit") && (n.States ?? "").Contains("editable")) ?? Find(n => n.Role == "text" || n.Role == "edit"); }
-  public static bool SearchFailed;
+  public static bool SearchFailed; static bool searchBroken;
   static PbNode SearchHit(string scene) { return Find(n => n.Name == scene && n.Has("click") && n.Role != "check box" && n.Role != "page tab"); }
   static bool SearchFor(string scene, long hwnd) {
     var btn = Key("push button|Search");
@@ -199,7 +217,7 @@ public static class PocketBard {
     }
     if (f == null || !PbBridge.SetText(f.Index, scene)) {
       SearchFailed = true;
-      Log("Search: couldn't fill the search field (" + (f == null ? "none found" : f.Role + " '" + f.Name + "' states=" + f.States) + ")");
+      Log("Search: couldn't fill the search field (" + (f == null ? "none found" : f.Role + " '" + f.Name + "' states=" + f.States + " actions=" + f.Actions) + ")");
       return false;
     }
     var end = DateTime.Now.AddSeconds(4);
@@ -254,7 +272,7 @@ public static class PocketBard {
       var chips = tile == null ? RevealTile(scene, hwnd) : null;
       if (chips != null) tile = Tiles().FirstOrDefault(t => t.Name == scene) ?? SearchHit(scene);
       if (tile == null) {
-        if (SearchFailed) throw new Exception("Couldn't find '" + scene + "' in Pocket Bard: its search box wouldn't take text and scrolling the library didn't show the tile. If it's downloaded, open it in Pocket Bard by hand once.");
+        if (SearchFailed || searchBroken) throw new Exception("Couldn't find '" + scene + "' in Pocket Bard: its search box wouldn't take text and scrolling the library didn't show the tile. If it's downloaded, open it in Pocket Bard by hand once.");
         throw new Exception("Scene '" + scene + "' isn't in Pocket Bard's library (searched and scrolled). Download it in Pocket Bard first.");
       }
       Press(tile, "the '" + scene + "' tile", hwnd, () => { var b = NowPlayingBar(); return (b != null && b.Name == scene) || (SceneView() && SceneTitle() == scene); });
