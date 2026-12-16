@@ -109,6 +109,21 @@ public static partial class Hands {
   }
   static Tuple<object, string> R(object r) { return Tuple.Create(r, (string)null); }
 
+  // Seconds since the last keyboard or mouse input in this session (Remote Desktop input counts): Initia's idle stop for
+  // the cloud box (initia src/lorebox.js) keeps the box on while someone is using it. -1 when Windows won't say.
+  static Dictionary<string, object> IdleInfo() {
+    var d = Initia.D("screen", ScreenSize(), "version", Initia.Version, "machine", Environment.MachineName);
+    long idle = IdleSeconds();
+    if (idle >= 0) d["idleSec"] = idle;
+    return d;
+  }
+  static long IdleSeconds() {
+    try {
+      var li = new Native.LASTINPUTINFO { cbSize = (uint)Marshal.SizeOf(typeof(Native.LASTINPUTINFO)) };
+      if (!Native.GetLastInputInfo(ref li)) return -1;
+      return Math.Max(0, unchecked((uint)Environment.TickCount - li.dwTime) / 1000);
+    } catch { return -1; }
+  }
   static Dictionary<string, object> ScreenSize() { return Initia.D("width", Native.GetSystemMetrics(0), "height", Native.GetSystemMetrics(1)); }
   static string Foreground() { var sb = new StringBuilder(512); Native.GetWindowText(Native.GetForegroundWindow(), sb, sb.Capacity); return sb.ToString(); }
 
@@ -261,7 +276,7 @@ public static partial class Hands {
       try {
         var ini = On ? getInitia() : null;
         if (ini == null) { Thread.Sleep(5000); continue; }
-        var r = ini.HandsNext(Initia.D("ops", Ops.ToList<object>(), "info", Initia.D("screen", ScreenSize(), "version", Initia.Version, "machine", Environment.MachineName))).Result;
+        var r = ini.HandsNext(Initia.D("ops", Ops.ToList<object>(), "info", IdleInfo())).Result;
         fails = 0;
         var job = r.ContainsKey("job") ? r["job"] as Dictionary<string, object> : null;
         if (job == null) { Thread.Sleep(2500); continue; }
@@ -312,6 +327,8 @@ public static partial class Hands {
     [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i);
     [DllImport("user32.dll", SetLastError = true)] public static extern uint SendInput(uint n, INPUT[] inputs, int size);
     [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr ctx);
+    [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref LASTINPUTINFO info);
+    [StructLayout(LayoutKind.Sequential)] public struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
     [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential)] public struct INPUT { public uint type; public InputUnion u; }
