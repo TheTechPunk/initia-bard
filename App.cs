@@ -112,6 +112,7 @@ partial class BardApp : ApplicationContext {
     if (Brand.IsLore) menu.Items.Add("Ready for Friday?", null, delegate { ShowFridayCheck(); }); // Welcome.cs
     var settingsItem = new ToolStripMenuItem("Settings");
     var sm = settingsItem.DropDown;
+    sm.Items.Add("Config...", null, delegate { ShowConfig(); }); // moved here from the face's right-click menu (2026-12-16)
     sm.Items.Add("Check Pocket Bard now", null, delegate { CheckNow(); });
     sm.Items.Add("Re-scan Pocket Bard library (about 5 min)", null, delegate { Rescan(); });
     sm.Items.Add("Setup...", null, delegate { OpenSetup(); });
