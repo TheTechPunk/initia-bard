@@ -70,6 +70,9 @@ public class Initia {
   public Task<Dictionary<string, object>> DesktopFeed() { return SendAsync("GET", "/bard/desktop/feed", null); }
   public Task<Dictionary<string, object>> UndoLast() { return SendAsync("POST", "/bard/lore/undo-last", D("source", "deck")); }
 
+  // Claude's hands on a test computer (Hands.cs, initia src/hands.js): the next job, and how it went.
+  public Task<Dictionary<string, object>> HandsNext(Dictionary<string, object> body) { return SendAsync("POST", "/bard/hands/next", body); }
+  public Task<Dictionary<string, object>> HandsDone(Dictionary<string, object> body) { return SendAsync("POST", "/bard/hands/done", body); }
   public Task<Dictionary<string, object>> UpdateInfo() { return SendAsync("GET", "/bard/update", null); }
   // Streams the new Lore.exe to a file (no JSON on success).
   public Task DownloadUpdate(string file) { return Download("/bard/update/exe?file=" + Brand.ExeFile, file, "a program file"); }
