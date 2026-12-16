@@ -109,6 +109,12 @@ public static class Audio {
       if (string.IsNullOrEmpty(device)) device = Chosen;
       var devs = Devices();
       int id = Pick(devs, device);
+      // The pick is shared by every computer (Initia's Listening page): one that lacks the named device (the cloud box
+      // has no Wave Link mix) records its own automatic choice instead of nothing.
+      if (id < 0 && !string.IsNullOrEmpty(device)) {
+        id = Pick(devs, "");
+        if (id >= 0) BardApp.Log("Lore's music: no \"" + device + "\" on this computer, so using \"" + devs[id] + "\".");
+      }
       if (id < 0) { error = string.IsNullOrEmpty(device) ? "No virtual audio device found: pick the one Pocket Bard plays into" : "No recording device called \"" + device + "\""; using_ = null; WriteState(devs); BardApp.Log("Lore's music: " + error + "."); return; }
       sink = to; running = true; error = null; using_ = devs[id];
       int idCopy = id; string name = devs[id];
