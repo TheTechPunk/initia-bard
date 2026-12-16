@@ -21,10 +21,14 @@ jobs:
         if: github.ref == 'refs/heads/main'
         continue-on-error: true
         shell: bash
+        env:
+          TITLE: ${{ github.event.head_commit.message }}
         run: |
           tok=$(curl -sS -m 20 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=lore-status" | jq -r .value)
+          # The commit title rides along so Lore can tell the Director what's coming (Claude's changes feed).
+          body=$(jq -nc --arg title "$(printf '%s' "$TITLE" | head -n1)" '{phase:"start", title:$title}')
           curl -sS -m 20 -X POST https://app.initia-ds.com/bard/status/update -H "authorization: Bearer $tok" -H "content-type: application/json" \
-            -d '{"phase":"start"}' || echo "::warning::Couldn't reach Initia; Lore's status stays as it was."
+            -d "$body" || echo "::warning::Couldn't reach Initia; Lore's status stays as it was."
       - name: Lore label (v2.2a, v2.2b, ...)
         shell: bash
         run: |
