@@ -117,24 +117,6 @@ sealed class DpiScope : IDisposable {
   public void Dispose() { if (ok) try { Native.SetThreadDpiAwarenessContext(old); } catch { } }
 }
 
-// Global hotkeys (RegisterHotKey: no keyboard hook, which antivirus dislikes).
-sealed class Hotkeys : NativeWindow, IDisposable {
-  readonly Dictionary<int, Action> map = new Dictionary<int, Action>();
-  public Hotkeys() { CreateHandle(new CreateParams()); }
-  public bool Add(int id, uint mods, Keys key, Action run) {
-    Native.UnregisterHotKey(Handle, id);
-    if (!Native.RegisterHotKey(Handle, id, mods | Native.MOD_NOREPEAT, (uint)key)) return false;
-    map[id] = run; return true;
-  }
-  public void Clear() { foreach (var id in map.Keys.ToList()) Native.UnregisterHotKey(Handle, id); map.Clear(); }
-  protected override void WndProc(ref System.Windows.Forms.Message m) {
-    Action a;
-    if (m.Msg == Native.WM_HOTKEY && map.TryGetValue(m.WParam.ToInt32(), out a)) { try { a(); } catch (Exception e) { BardApp.Log("Hotkey: " + e.Message); } return; }
-    base.WndProc(ref m);
-  }
-  public void Dispose() { Clear(); DestroyHandle(); }
-}
-
 public enum FaceKind { Face, Quick, Chat }
 // One shape the face page keeps clickable: offsets from the window's bottom-right corner, size, corner radius (CSS px).
 public struct FaceShape { public float X, Y, W, H, R; }

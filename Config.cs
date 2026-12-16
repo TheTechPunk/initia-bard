@@ -5,8 +5,8 @@
 //                                            the new state. Actions ("do") take value = what to do.
 // The Initia-side switches (notes, undo, presence, Spotify...) the page reads and writes itself at /bard/lore/config.
 //
-// ShowConfig() is the one entry point: the chat window on its Config tab when Lore's face is on, otherwise a
-// stand-alone chat window just for it (so Config works with the face off).
+// ShowConfig() is the one entry point: a stand-alone window just for it (the desktop chat window it used to share
+// was deleted on 2026-12-16).
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -21,7 +21,6 @@ partial class BardApp {
   FaceWindow cfgWin; bool cfgStarting;
 
   internal void ShowConfig() {
-    if (chatWin != null) { ShowChat("config"); return; }
     var _ = OpenConfigWindow();
   }
 
@@ -72,7 +71,7 @@ partial class BardApp {
       case "close": from.Hide(); break;
       case "fix": RunFix(Initia.S(m, "fix")); break;
       case "pin": from.TopMost = Equals(m.ContainsKey("on") ? m["on"] : null, true); break;
-      case "open": if (Initia.S(m, "what") == "chat") { from.Hide(); if (!FaceOn) { facePrefs.on = true; facePrefs.Save(); faceItem.Checked = true; StartFace(); } else ShowChat(); } break;
+      case "open": if (Initia.S(m, "what") == "chat") { from.Hide(); OpenInitia("/#/lore"); } break; // the desktop chat is gone (2026-12-16)
     }
   }
 
@@ -101,12 +100,7 @@ partial class BardApp {
         bool on = Bool(m);
         facePrefs = FacePrefs.Load(); facePrefs.on = on; facePrefs.Save(); faceItem.Checked = on;
         if (on) StartFace();
-        else if (FaceOn) {
-          // This window may be the face's own chat window: close the face, then reopen Config on its own.
-          bool mine = from == chatWin;
-          StopFace();
-          if (mine) { var _ = OpenConfigWindow(); }
-        }
+        else if (FaceOn) StopFace();
         return on ? "Lore's face is coming up." : "Lore's face is off.";
       }
       case "cues": pauseItem.Checked = Bool(m); Log(pauseItem.Checked ? "Cues paused." : "Cues resumed."); return null;

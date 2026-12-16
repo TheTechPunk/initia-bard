@@ -1,5 +1,6 @@
-// Stream Deck keys: Initia Bard's side of the Lore Local API (LocalApi.cs, LOCAL_API.md). Off until the Director
-// ticks "Stream Deck keys" in the tray menu. Keeps the state the keys show and runs their commands:
+// The Lore Local API's commands (LocalApi.cs, LOCAL_API.md): the face's right-click menu, the tray and the ears use
+// them. (Its first client, the Stream Deck plugin, was deleted 2026-12-16.) Off until the face starts it or the
+// Director ticks "Lore Local API" in the tray menu. Keeps the state the keys show and runs their commands:
 //   talk.tap  -> Lore's ears open a command window (they're a client of the same API)
 //   pb.next / pb.prev / combat.toggle -> POST /bard/deck; Initia queues a silent music cue and we poll at once
 //   mark.tap  -> POST /bard/lore/mark (queued on this PC when Initia can't take it) + a 3 s spoken-note window
@@ -16,7 +17,7 @@ using System.Windows.Forms;
 partial class BardApp {
   LocalApi api;
   readonly System.Windows.Forms.Timer deckTimer = new System.Windows.Forms.Timer { Interval = 1000 };
-  readonly ToolStripMenuItem deckItem = new ToolStripMenuItem("Stream Deck keys");
+  readonly ToolStripMenuItem deckItem = new ToolStripMenuItem("Lore Local API");
   string lastDeck; DateTime lastMarksCheck = DateTime.MinValue; bool marksChecking, marksFlushing;
   // From Lore's ears: what he's doing, and since when (each state has a time limit in case the "done" never comes).
   string earsFace; DateTime earsFaceAt; bool? earsRec, earsPaused;
@@ -27,7 +28,7 @@ partial class BardApp {
 
   void AddDeckMenu(ToolStrip menu) {
     deckItem.Checked = settings.localApi;
-    deckItem.ToolTipText = "Lets the Initia Lore Stream Deck plugin show Lore, Pocket Bard, combat and marks, and press them.";
+    deckItem.ToolTipText = "Keeps the Lore Local API on even with the face off (the face turns it on for itself).";
     deckItem.Click += delegate {
       settings = Setup.Load(); settings.localApi = !settings.localApi; Setup.Save(settings);
       deckItem.Checked = settings.localApi;
@@ -67,7 +68,6 @@ partial class BardApp {
   public string Face() {
     var ef = EarsFace();
     if (ef != null) return ef;
-    if (ChatBusy) return "thinking"; // an ask typed in Lore's chat window (Face.cs)
     if (!Online || PbStuck || ServerFlag("error")) return "error";
     if (CombatActive) return "combat";
     if (earsPaused == true || (earsPaused == null && ServerFlag("paused"))) return "muted";

@@ -20,7 +20,7 @@ public static class ConfigTransfer {
   // File in %LOCALAPPDATA%\InitiaBard -> what it is (for the manifest and the import summary).
   static readonly string[][] Files = {
     new[] { "settings.json", "Initia address, device name, Stream Deck keys, portraits folder" },
-    new[] { "face.json", "Lore's face: on/off, position, chat window" },
+    new[] { "face.json", "Lore's face: on/off, position" },
     new[] { "mic-settings.json", "Lore's mic, headset beep, backup" },
     new[] { "music-device.json", "Lore's music device" },
     new[] { "pb-catalog.json", "Pocket Bard's saved library scan" },

@@ -96,11 +96,8 @@ partial class BardApp : ApplicationContext {
     var menu = new ContextMenuStrip();
     menu.Items.Add(statusItem);
     menu.Items.Add(new ToolStripSeparator());
-    menu.Items.Add(new ToolStripMenuItem("Open chat", null, delegate { OpenChat(); }) { Font = new Font(menu.Font, FontStyle.Bold) });
-    var askItem = new ToolStripMenuItem("Ask or note...", null, delegate { if (FaceOn) ToggleQuick("ask"); else OpenChat(); });
-    var undoItem = new ToolStripMenuItem("Undo Lore's last action", null, delegate { Quick("undo.last", "Undone."); });
-    menu.Items.Add(askItem);
-    menu.Items.Add(undoItem);
+    // Open chat, Ask or note and Undo went with the desktop chat window (bloat review, 2026-12-16).
+    menu.Items.Add(new ToolStripMenuItem("Open Lore in Initia", null, delegate { OpenInitia("/#/lore"); }) { Font = new Font(menu.Font, FontStyle.Bold) });
     menu.Items.Add(new ToolStripSeparator());
     if (Brand.IsLore) menu.Items.Add(new ToolStripMenuItem(Brand.MusicLabel) { Enabled = false });
     menu.Items.Add("Next track", null, delegate { Quick("pb.next", null); });
@@ -112,10 +109,10 @@ partial class BardApp : ApplicationContext {
     var muteItem = new ToolStripMenuItem("Mute Lore (off the record)", null, delegate { Quick("pause.toggle", null); }) { ToolTipText = "No recording and no Hey Lore until you press it again (the same as /listen pause)." };
     menu.Items.Add(muteItem);
     menu.Items.Add(new ToolStripSeparator());
-    menu.Items.Add("Open Lore dashboard", null, delegate { OpenInitia("/#/lore"); });
     if (Brand.IsLore) menu.Items.Add("Ready for Friday?", null, delegate { ShowFridayCheck(); }); // Welcome.cs
     var settingsItem = new ToolStripMenuItem("Settings");
     var sm = settingsItem.DropDown;
+    sm.Items.Add("Config...", null, delegate { ShowConfig(); }); // moved here from the face's right-click menu (2026-12-16)
     sm.Items.Add("Check Pocket Bard now", null, delegate { CheckNow(); });
     sm.Items.Add("Re-scan Pocket Bard library (about 5 min)", null, delegate { Rescan(); });
     sm.Items.Add("Setup...", null, delegate { OpenSetup(); });
@@ -151,12 +148,10 @@ partial class BardApp : ApplicationContext {
     menu.Items.Add("Quit", null, delegate { Quit(); });
     menu.Opening += delegate {
       bool ready = initia != null;
-      foreach (ToolStripItem it in new ToolStripItem[] { undoItem, combatItem, muteItem }) it.Enabled = ready;
-      askItem.ShortcutKeyDisplayString = FaceOn && hkQuick ? "Ctrl+Space" : null;
-      undoItem.ShortcutKeyDisplayString = FaceOn && hkUndo ? "Ctrl+Alt+Z" : null;
+      foreach (ToolStripItem it in new ToolStripItem[] { combatItem, muteItem }) it.Enabled = ready;
       muteItem.Checked = LorePaused;
     };
-    TableMenu(menu, askItem, undoItem); // Table.cs: a table display hides the Director's chat, ask and undo
+    TableMenu(menu); // Table.cs: a table display hides the Director's Lore link and face
     tray.ContextMenuStrip = menu;
     tray.DoubleClick += delegate { OpenSetup(); };
     SetIcon("grey", Brand.Name + ": starting");
@@ -182,7 +177,6 @@ partial class BardApp : ApplicationContext {
     if (!ok) tray.ShowBalloonTip(4000, "Lore", Initia.S(r, "error") ?? "That didn't work.", ToolTipIcon.Warning);
     else if (okText != null) tray.ShowBalloonTip(2000, "Lore", okText, ToolTipIcon.Info);
   }
-  void OpenChat() { if (FaceOn) ShowChat(); else OpenInitia("/#/lore"); }
   void OpenInitia(string hash) { try { Process.Start(settings.url.TrimEnd('/') + hash); } catch (Exception e) { Log("Couldn't open Initia: " + e.Message); } }
 
   // The last 300 log lines plus versions, for pasting into any Claude thread (the live stream is in Initia too).
