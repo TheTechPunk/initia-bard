@@ -306,6 +306,18 @@ public static class PocketBard {
   // The scene page's sound bed (Variation) and ambience rows. Ambience rows are labels with three radio children
   // named I, II, III right after them (value 1 = that level is on; clicking the active level turns it off).
   // Rows below the window's edge aren't in the tree: those are skipped and named in the returned note.
+  // A point inside the scene page's scrolling body: just under the Ambiences tab (or the state buttons), kept above the
+  // bottom edge of what's on screen. Bridge (logical) screen pixels; null if nothing has bounds.
+  static int[] ScenePoint() {
+    var vis = PbBridge.Nodes.Where(n => n.W > 0 && n.H > 0).ToList();
+    if (vis.Count == 0) return null;
+    int bottom = vis.Max(n => n.Y + n.H);
+    var anchor = Find(n => n.Role == "page tab" && n.Name == "Ambiences" && n.W > 0) ?? Find(n => n.Key == "radio button|Explore" && n.W > 0);
+    int x = anchor != null ? anchor.X + anchor.W / 2 : vis.Min(n => n.X) + (vis.Max(n => n.X + n.W) - vis.Min(n => n.X)) / 2;
+    int y = anchor != null ? anchor.Y + anchor.H + 60 : bottom - 80;
+    if (y > bottom - 20) y = bottom - 20;
+    return new[] { x, y };
+  }
   static string SetSound(long hwnd, string variation, Dictionary<string, int> ambience) {
     if (!SceneView()) {
       var bar = NowPlayingBar();
@@ -328,23 +340,44 @@ public static class PocketBard {
       }
     }
     if (ambience != null) {
-      var all = PbBridge.Nodes; var seen = new List<string>();
-      var rows = new List<int>();
-      for (int i = 0; i + 3 < all.Count; i++)
-        if (all[i].Role == "label" && all[i].Children == 3 && all[i + 1].Role == "radio button" && all[i + 1].Name == "I") rows.Add(i);
-      foreach (var r in rows) {
-        string name = all[r].Name; seen.Add(name);
-        int want; if (!ambience.TryGetValue(name, out want)) want = 0;
-        int have = 0; for (int k = 1; k <= 3; k++) if (On(all[r + k])) have = k;
-        if (want == have) continue;
-        int idx = want == 0 ? r + have : r + want;   // click the active level to turn it off, or the wanted level
-        string label = name + " " + (want == 0 ? "off" : new[] { "", "I", "II", "III" }[want]);
-        if (!PbBridge.Click(all[idx].Index)) { notes.Add("refused: " + label); continue; }
-        PbBridge.Pump(300);
+      // Rows below the window's edge aren't in the tree. On a short screen (CARDINAL: 1280x672, maximized) every row
+      // can be below the fold, so set what's on screen, scroll the scene page down a step (a wheel message to Pocket
+      // Bard's own window, no focus change), and repeat until nothing new shows; then scroll back to the top.
+      var seen = new List<string>(); int scrolled = 0; string lastNames = null;
+      for (int pass = 0; pass < 12; pass++) {
+        var all = PbBridge.Nodes;
+        var rows = new List<int>();
+        for (int i = 0; i + 3 < all.Count; i++)
+          if (all[i].Role == "label" && all[i].Children == 3 && all[i + 1].Role == "radio button" && all[i + 1].Name == "I") rows.Add(i);
+        bool clicked = false;
+        foreach (var r in rows) {
+          string name = all[r].Name;
+          if (seen.Contains(name)) continue;
+          seen.Add(name);
+          int want; if (!ambience.TryGetValue(name, out want)) want = 0;
+          int have = 0; for (int k = 1; k <= 3; k++) if (On(all[r + k])) have = k;
+          if (want == have) continue;
+          int idx = want == 0 ? r + have : r + want;   // click the active level to turn it off, or the wanted level
+          string label = name + " " + (want == 0 ? "off" : new[] { "", "I", "II", "III" }[want]);
+          if (!PbBridge.Click(all[idx].Index)) { notes.Add("refused: " + label); continue; }
+          clicked = true; PbBridge.Pump(300);
+        }
+        if (clicked) Walk(hwnd);
+        string names = string.Join("|", PbBridge.Nodes.Where(n => n.Role == "label" || n.Role == "radio button").Select(n => n.Name + "@" + n.Y));
+        if (names == lastNames && pass > 0) break;   // the page didn't move: we're at the bottom
+        lastNames = names;
+        int[] pt = ScenePoint();
+        if (pt == null || !PbBridge.Wheel(hwnd, pt[0], pt[1], 3)) { if (pass == 0) Log("Ambience: couldn't scroll the scene page"); break; }
+        scrolled++; PbBridge.Pump(350); Walk(hwnd);
       }
-      Walk(hwnd);
+      if (scrolled > 0) {
+        int[] pt = ScenePoint();
+        if (pt != null) { PbBridge.Wheel(hwnd, pt[0], pt[1], -3 * (scrolled + 1)); PbBridge.Pump(300); }
+        Walk(hwnd);
+        Log("Ambience: scrolled " + scrolled + " steps, reached " + seen.Count + " rows");
+      }
       var missing = ambience.Where(a => a.Value > 0 && !seen.Contains(a.Key)).Select(a => a.Key).ToList();
-      if (missing.Count > 0) notes.Add("not on screen (make Pocket Bard's window taller): " + string.Join(", ", missing));
+      if (missing.Count > 0) notes.Add("not reached even after scrolling: " + string.Join(", ", missing));
     }
     return notes.Count > 0 ? string.Join("; ", notes) : null;
   }
