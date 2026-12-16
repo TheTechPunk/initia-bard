@@ -1,6 +1,7 @@
 // Read and click Pocket Bard's controls through the Java Access Bridge, nothing else.
 // Pocket Bard (Compose Multiplatform on the JVM) exposes its buttons, tiles and radios to the bridge by name.
-// This class only ever calls the bridge's own "click" action on a named control: it sends no keys, no mouse
+// This class calls the bridge's own "click" action on a named control; the one exception is Wheel(), a scroll message
+// sent straight to Pocket Bard's own window when its library list must scroll. It sends no keys, no mouse
 // input and never touches the foreground window, so it can't act on any other app.
 // Struct offsets follow the bridge's AccessibleContextInfo / AccessibleActions layouts (verified on the Director's PC,
 // Pocket Bard 3.2.4).
@@ -12,6 +13,7 @@ using System.Runtime.InteropServices;
 public class PbNode {
   public int Index; public int Depth; public string Role; public string Name; public int Children;
   public string Actions; public string Value; public string States;
+  public int X, Y, W, H;   // on-screen bounds from the bridge (Java's logical pixels)
   public string Key { get { return Role + "|" + Name; } }
   public bool Has(string action) { return ("," + Actions + ",").Contains("," + action + ","); }
   public override string ToString() { return string.Format("{0}{1} | {2} | '{3}' | children={4} | actions=[{5}]{6}", new string(' ', Depth * 2), Depth, Role, Name, Children, Actions, Value == null ? "" : " value=" + Value); }
@@ -98,6 +100,7 @@ public static class PbBridge {
     n.States = W(info, 4096 + 1536, 256);
     const int b = 6144;
     n.Children = Marshal.ReadInt32(info, b + 4);
+    n.X = Marshal.ReadInt32(info, b + 8); n.Y = Marshal.ReadInt32(info, b + 12); n.W = Marshal.ReadInt32(info, b + 16); n.H = Marshal.ReadInt32(info, b + 20);
     bool hasAction = Marshal.ReadInt32(info, b + 28) != 0; int ifaces = Marshal.ReadInt32(info, b + 40);
     n.Actions = "";
     if (hasAction && actionsOf(vm, ac, acts)) {
@@ -120,6 +123,36 @@ public static class PbBridge {
   public static bool SetText(int index, string text) {
     if (setText == null || index < 0 || index >= Nodes.Count) return false;
     try { return setText(vm, Acs[index], text); } catch { return false; }
+  }
+
+  // Scroll Pocket Bard's library list: a mouse-wheel message sent straight to Pocket Bard's own window under the
+  // point (never the foreground, never the cursor), so it works while Codex is in front and can't reach another app.
+  // x, y are the bridge's logical screen pixels; notches > 0 scrolls down. Used only when the search box won't take
+  // text and the scene's tile is below the fold (CARDINAL game, 15 Dec 2026).
+  [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, IntPtr l, uint flags, uint ms, out IntPtr res);
+  [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr h, ref PT p);
+  [DllImport("user32.dll")] static extern IntPtr ChildWindowFromPointEx(IntPtr h, PT p, uint flags);
+  [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
+  [StructLayout(LayoutKind.Sequential)] struct PT { public int x, y; }
+  public static bool Wheel(long hwnd, int x, int y, int notches) {
+    try {
+      IntPtr top = new IntPtr(hwnd);
+      double scale = 1.0; try { uint dpi = GetDpiForWindow(top); if (dpi > 0) scale = dpi / 96.0; } catch { }
+      int px = (int)Math.Round(x * scale), py = (int)Math.Round(y * scale);
+      IntPtr target = top;
+      for (int i = 0; i < 8; i++) {
+        var c = new PT { x = px, y = py }; ScreenToClient(target, ref c);
+        IntPtr child = ChildWindowFromPointEx(target, c, 1 | 2); // skip invisible + disabled
+        if (child == IntPtr.Zero || child == target) break;
+        target = child;
+      }
+      long w = ((long)(short)(-120 * notches)) << 16;
+      long l = ((long)(py & 0xFFFF) << 16) | (long)(px & 0xFFFF);
+      IntPtr res;
+      bool ok = SendMessageTimeout(target, 0x020A, new IntPtr(w), new IntPtr(l), 2 /* abort if hung */, 1500, out res) != IntPtr.Zero;
+      if (target != top && !ok) ok = SendMessageTimeout(top, 0x020A, new IntPtr(w), new IntPtr(l), 2, 1500, out res) != IntPtr.Zero;
+      return ok;
+    } catch { return false; }
   }
 
   // Press one control from the latest walk with the bridge's "click" action.
