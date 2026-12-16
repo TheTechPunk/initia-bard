@@ -151,21 +151,57 @@ public static class PocketBard {
     }
     ClearChips(hwnd);
     if (SearchFor(scene, hwnd)) return new List<string>();
+    if (ScrollTo(scene, hwnd)) return new List<string>();
     return null;
+  }
+
+  // Search wouldn't help (its box refused the text on CARDINAL, 15 Dec 2026, and Night Sky, City and Mountains all
+  // "weren't downloaded"): scroll the library list a step at a time and pick the tile once it's on screen.
+  // Down to the end, then back up to the top, so a list left scrolled halfway still gets covered.
+  public static bool Scrolled;
+  static bool ScrollTo(string scene, long hwnd) {
+    Scrolled = true;
+    foreach (int dir in new[] { 1, -1 }) {
+      string last = null; int same = 0;
+      for (int step = 0; step < 60; step++) {
+        var tiles = Tiles();
+        if (tiles.Any(t => t.Name == scene)) { Log("Scroll: found '" + scene + "' after " + step + " steps"); return true; }
+        if (tiles.Count == 0) { Log("Scroll: no tiles on screen"); return false; }
+        string names = string.Join("|", tiles.Select(t => t.Name));
+        if (names == last) { if (++same >= 2) break; } else same = 0;
+        last = names;
+        int x0 = tiles.Min(t => t.X), x1 = tiles.Max(t => t.X + t.W), y0 = tiles.Min(t => t.Y), y1 = tiles.Max(t => t.Y + t.H);
+        if (x1 <= x0 || y1 <= y0) { Log("Scroll: tiles have no screen bounds"); return false; }
+        if (!PbBridge.Wheel(hwnd, (x0 + x1) / 2, (y0 + y1) / 2, 3 * dir)) { Log("Scroll: Pocket Bard's window refused the wheel"); return false; }
+        PbBridge.Pump(350); Walk(hwnd);
+      }
+    }
+    Log("Scroll: '" + scene + "' never showed in the library list");
+    return false;
   }
 
   // Last resort (the Director approved it, 3 Dec 2026): Pocket Bard's search (the magnifier, top right). The exact
   // scene name goes into the search field through the bridge; true when a clickable item with that exact name shows.
   // Logs what the search shows the first time, since this path hasn't been seen working yet.
   static bool searchLogged;
-  static PbNode SearchField() { return Find(n => n.Role == "text" || n.Role == "edit"); }
+  // Prefer a field the bridge calls editable: a plain "text" node can be a read-only label, and filling that fails.
+  static PbNode SearchField() { return Find(n => (n.Role == "text" || n.Role == "edit") && (n.States ?? "").Contains("editable")) ?? Find(n => n.Role == "text" || n.Role == "edit"); }
+  public static bool SearchFailed;
   static PbNode SearchHit(string scene) { return Find(n => n.Name == scene && n.Has("click") && n.Role != "check box" && n.Role != "page tab"); }
   static bool SearchFor(string scene, long hwnd) {
     var btn = Key("push button|Search");
     if (btn == null && SearchField() == null) return false;
     try { if (SearchField() == null) Press(btn, "Search", hwnd, () => SearchField() != null); } catch (Exception e) { Log("Search: no text field after the magnifier (" + e.Message + ")"); return false; }
     var f = SearchField();
-    if (f == null || !PbBridge.SetText(f.Index, scene)) { Log("Search: couldn't fill the search field"); return false; }
+    if ((f == null || !(f.States ?? "").Contains("editable")) && btn != null) {
+      try { Press(btn, "Search", hwnd, () => SearchField() != null && (SearchField().States ?? "").Contains("editable")); } catch { }
+      f = SearchField();
+    }
+    if (f == null || !PbBridge.SetText(f.Index, scene)) {
+      SearchFailed = true;
+      Log("Search: couldn't fill the search field (" + (f == null ? "none found" : f.Role + " '" + f.Name + "' states=" + f.States) + ")");
+      return false;
+    }
     var end = DateTime.Now.AddSeconds(4);
     do { PbBridge.Pump(300); Walk(hwnd); if (SearchHit(scene) != null) break; } while (DateTime.Now < end);
     if (!searchLogged) { searchLogged = true; Log("Search shows: " + string.Join(" ; ", PbBridge.Nodes.Where(n => n.Has("click") || n.Role == "text" || n.Role == "edit").Take(40).Select(n => n.Role + "|" + n.Name + "|" + n.Actions))); }
@@ -200,7 +236,7 @@ public static class PocketBard {
   public static string LastNote;
   public static PbNow Switch(string scene, string state) { return Switch(scene, state, null, null); }
   public static PbNow Switch(string scene, string state, string variation, Dictionary<string, int> ambience) {
-    LastNote = null;
+    LastNote = null; SearchFailed = false; Scrolled = false;
     long hwnd = Window();
     if (hwnd == 0) throw new Exception("Pocket Bard is not open");
     Walk(hwnd);
@@ -217,7 +253,10 @@ public static class PocketBard {
       var tile = Tiles().FirstOrDefault(t => t.Name == scene);
       var chips = tile == null ? RevealTile(scene, hwnd) : null;
       if (chips != null) tile = Tiles().FirstOrDefault(t => t.Name == scene) ?? SearchHit(scene);
-      if (tile == null) throw new Exception("Scene '" + scene + "' isn't in Pocket Bard's library. Download it in Pocket Bard first.");
+      if (tile == null) {
+        if (SearchFailed) throw new Exception("Couldn't find '" + scene + "' in Pocket Bard: its search box wouldn't take text and scrolling the library didn't show the tile. If it's downloaded, open it in Pocket Bard by hand once.");
+        throw new Exception("Scene '" + scene + "' isn't in Pocket Bard's library (searched and scrolled). Download it in Pocket Bard first.");
+      }
       Press(tile, "the '" + scene + "' tile", hwnd, () => { var b = NowPlayingBar(); return (b != null && b.Name == scene) || (SceneView() && SceneTitle() == scene); });
       if (chips != null && !SceneView()) ClearChips(hwnd);
       if (!SceneView()) Press(NowPlayingBar(), "the now-playing bar", hwnd, () => SceneView() && SceneTitle() == scene);
