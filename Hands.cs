@@ -26,7 +26,45 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 
 public static partial class Hands {
-  public static readonly string[] Ops = { "screenshot", "click", "move", "drag", "scroll", "type", "key", "run", "read", "write", "list", "windows", "focus", "ping", "restart" };
+  public static readonly string[] Ops = { "screenshot", "click", "move", "drag", "scroll", "type", "key", "run", "read", "write", "list", "windows", "focus", "ping", "restart", "pbtree", "pb" };
+  // Lore's UI thread (the Java Access Bridge only answers there): pb jobs run on it. Set by AddHandsMenu.
+  public static System.Threading.SynchronizationContext Ui;
+  static object OnUi(Func<object> f) {
+    if (Ui == null) return f();
+    object res = null; Exception err = null;
+    Ui.Send(_ => { try { res = f(); } catch (Exception e) { err = e; } }, null);
+    if (err != null) throw err;
+    return res;
+  }
+  // Real input for Pocket Bard on the box (PocketBard.RealInput): physical screen pixels.
+  public static void ClickAt(int x, int y, bool dbl = false) {
+    using (new HandsDpi()) {
+      Native.SetCursorPos(x, y); Thread.Sleep(40);
+      for (int i = 0; i < (dbl ? 2 : 1); i++) { Mouse("left", true); Thread.Sleep(30); Mouse("left", false); Thread.Sleep(60); }
+    }
+  }
+  public static void DragTo(int x, int y, int x2, int y2) {
+    using (new HandsDpi()) {
+      Native.SetCursorPos(x, y); Thread.Sleep(40); Mouse("left", true);
+      for (int i = 1; i <= 10; i++) { Native.SetCursorPos(x + (x2 - x) * i / 10, y + (y2 - y) * i / 10); Thread.Sleep(20); }
+      Thread.Sleep(40); Mouse("left", false);
+    }
+  }
+  public static void TypeText(string t) { foreach (char c in t) { Send(Unicode(c, true), Unicode(c, false)); Thread.Sleep(8); } }
+  public static void PressKeys(string combo) { Press(combo); }
+  // Bring a window to the front (Alt tap first so Windows allows it), restore it, and put it at a fixed place.
+  public static void Place(IntPtr h, int x, int y, int w, int hgt) {
+    using (new HandsDpi()) {
+      if (Native.IsIconic(h)) Native.ShowWindow(h, 9);
+      Native.ShowWindow(h, 1);
+      Native.SetWindowPos(h, IntPtr.Zero, x, y, w, hgt, 0x0040 /* SHOWWINDOW */ | 0x0004 /* NOZORDER */);
+      if (Native.GetForegroundWindow() != h) { Key(0x12, true); Key(0x12, false); Native.SetForegroundWindow(h); Thread.Sleep(120); }
+    }
+  }
+  public static bool Inside(IntPtr h, int x, int y) {
+    using (new HandsDpi()) { Native.RECT r; if (!Native.GetWindowRect(h, out r)) return false; return x > r.Left && x < r.Right && y > r.Top && y < r.Bottom; }
+  }
+    public static double Scale(IntPtr h) { try { var d = Native.GetDpiForWindow(h); return d > 0 ? d / 96.0 : 1; } catch { return 1; } }
   // Set by BardApp: restarts Lore Desktop the supported way (Restart(), --handover), after the job's answer is sent.
   public static Action RestartLore;
   static string File_ { get { return Path.Combine(Setup.Home, "hands.json"); } }
@@ -102,6 +140,10 @@ public static partial class Hands {
           return R(items);
         }
         case "windows": return R(Windows());
+        // Pocket Bard's accessibility tree (role, name, actions, states, value, bounds): the map to click by.
+        case "pbtree": return R(OnUi(() => PocketBard.Tree(Bool(a, "place"))));
+        // A Pocket Bard action as Lore does it ({action: read|place|switch|intensity|pause|play|scroll, ...}).
+        case "pb": return R(OnUi(() => PocketBard.Job(a)));
         case "focus": return R(Focus(Str(a, "title") ?? ""));
       }
     }
@@ -322,6 +364,8 @@ public static partial class Hands {
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hgt, uint flags);
+    [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
     [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i);
@@ -358,6 +402,7 @@ partial class BardApp {
     // Before Lore has begun (setup not finished, e.g. Pocket Bard's bridge not found yet), the hands still work
     // from the saved pairing key, so Claude can finish the setup itself.
     var ui = System.Threading.SynchronizationContext.Current;
+    Hands.Ui = ui;
     Hands.RestartLore = () => { if (ui != null) ui.Post(_ => Restart(), null); else Restart(); };
     Initia own = null; string ownKey = null;
     Hands.Start(() => {

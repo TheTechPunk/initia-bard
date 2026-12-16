@@ -335,7 +335,7 @@ partial class BardApp : ApplicationContext {
     Dictionary<string, int> amb = null;
     var ad = cue.ContainsKey("ambience") ? cue["ambience"] as Dictionary<string, object> : null;
     if (ad != null) { amb = new Dictionary<string, int>(); foreach (var kv in ad) { int lv; if (int.TryParse(Convert.ToString(kv.Value), out lv)) amb[kv.Key] = Math.Max(0, Math.Min(3, lv)); } }
-    Log("Cue " + Initia.S(cue, "id") + " from " + src + ": scene=" + scene + " state=" + state + (variation != null ? " variation=" + variation : "") + (amb != null ? " ambience=" + string.Join(",", amb.Select(kv => kv.Key + ":" + kv.Value)) : ""));
+    Log("Cue " + Initia.S(cue, "id") + " from " + src + ": scene=" + scene + " state=" + state + (variation != null ? " variation=" + variation : "") + (cue.ContainsKey("intensity") ? " intensity=" + Convert.ToString(cue["intensity"]) : "") + (cue.ContainsKey("pause") ? " pause=" + Convert.ToString(cue["pause"]) : "") + (amb != null ? " ambience=" + string.Join(",", amb.Select(kv => kv.Key + ":" + kv.Value)) : ""));
     var tl = cue.ContainsKey("tags") ? cue["tags"] as System.Collections.IEnumerable : null;
     PocketBard.CueTags = tl != null && !(tl is string) ? tl.OfType<string>().ToList() : null;
     var done = Initia.D("id", cue["id"]);
@@ -343,7 +343,13 @@ partial class BardApp : ApplicationContext {
     var sw = Stopwatch.StartNew();
     try {
       cueRunning = true; PushDeck();
-      now = PocketBard.Switch(scene, state, variation, amb); lastRead = DateTime.Now;
+      // intensity (0-100) and pause (true = pause, false = play): the cloud box's real-input controls (PocketBard.cs).
+      int? inten = null; int iv; if (cue.ContainsKey("intensity") && cue["intensity"] != null && int.TryParse(Convert.ToString(cue["intensity"]), out iv)) inten = iv;
+      bool? pause = cue.ContainsKey("pause") && cue["pause"] is bool ? (bool?)(bool)cue["pause"] : null;
+      if (scene != null || state != null || variation != null || amb != null || (inten == null && pause == null)) now = PocketBard.Switch(scene, state, variation, amb);
+      if (inten != null) now = PocketBard.SetIntensity(inten.Value);
+      if (pause != null) now = PocketBard.SetPlaying(!pause.Value);
+      lastRead = DateTime.Now;
       pbStuckAt = DateTime.MinValue;
       Log("  done in " + sw.ElapsedMilliseconds + " ms: now " + now.scene + " / " + now.state + (PocketBard.LastNote != null ? " (" + PocketBard.LastNote + ")" : ""));
       done["ok"] = true; done["now"] = now.ToJson();
