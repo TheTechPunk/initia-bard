@@ -6,6 +6,7 @@
 #   - starts Windows Audio (Pocket Bard and Spotify need a sound device)
 #   - installs Lore Desktop (quietly) and ticks "Let Claude drive this computer" (hands.json)
 #   - installs Steam (quietly), then opens the Spotify and Pocket Bard installers for you to click through
+#   - adds a task that keeps the screen alive when Remote Desktop is closed (tools/lorebox-keepalive.ps1)
 #   - puts Sysinternals Autologon and a "Disconnect (keep screen alive)" shortcut on the desktop
 # Safe to run again. Nothing here holds a password or key: you type those into the apps yourself.
 $ErrorActionPreference = 'Continue'
@@ -79,6 +80,9 @@ try {
   $dir = Join-Path $desk 'Autologon'; Expand-Archive $zip $dir -Force
   Write-Host "  On your desktop: Autologon\Autologon64.exe. Run it, type your Windows password, press Enable."
 } catch { Write-Host "  Couldn't get Autologon: $($_.Exception.Message)" }
+
+Step 'Keep the screen alive when Remote Desktop closes'
+try { Invoke-Expression (Invoke-WebRequest 'https://raw.githubusercontent.com/TheTechPunk/initia-bard/main/tools/lorebox-keepalive.ps1' -UseBasicParsing).Content } catch { Write-Host "  keep-alive task failed: $($_.Exception.Message)" }
 
 Step 'Desktop shortcut: Disconnect (keep screen alive)'
 $cmd = @'
