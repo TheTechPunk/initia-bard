@@ -184,7 +184,13 @@ public static class PocketBard {
       for (int step = 0; step < 60; step++) {
         var tiles = Tiles();
         if (tiles.Any(t => t.Name == scene)) { Log("Scroll: found '" + scene + "' after " + step + " steps"); return true; }
-        if (tiles.Count == 0) { Log("Scroll: no tiles on screen"); return false; }
+        if (tiles.Count == 0) {
+          // Right after a wheel step the list can be mid-recompose and show no tiles for a moment: wait for them.
+          var until = DateTime.Now.AddSeconds(2.5);
+          while (tiles.Count == 0 && DateTime.Now < until) { PbBridge.Pump(250); Walk(hwnd); tiles = Tiles(); }
+          if (tiles.Count == 0) { Log("Scroll: no tiles on screen (step " + step + ", " + (dir > 0 ? "down" : "up") + "); screen shows: " + string.Join(" ; ", PbBridge.Nodes.Where(n => n.Has("click") || n.Role == "page tab").Take(25).Select(n => n.Role + "|" + n.Name + "|" + n.States))); return false; }
+          if (tiles.Any(t => t.Name == scene)) { Log("Scroll: found '" + scene + "' after " + step + " steps"); return true; }
+        }
         string names = string.Join("|", tiles.Select(t => t.Name));
         if (names == last) { if (++same >= 2) break; } else same = 0;
         last = names;
@@ -215,7 +221,14 @@ public static class PocketBard {
       try { Press(btn, "Search", hwnd, () => SearchField() != null && (SearchField().States ?? "").Contains("editable")); } catch { }
       f = SearchField();
     }
-    if (f == null || !PbBridge.SetText(f.Index, scene)) {
+    bool filled = f != null && PbBridge.SetText(f.Index, scene);
+    if (!filled && f != null && f.Has("click")) {
+      // The bridge's text call can refuse an unfocused field: click it (inside Pocket Bard only; no OS focus change) and retry.
+      PbBridge.Click(f.Index); PbBridge.Pump(400); Walk(hwnd); f = SearchField();
+      filled = f != null && PbBridge.SetText(f.Index, scene);
+      if (filled) Log("Search: filled after clicking the field");
+    }
+    if (!filled) {
       SearchFailed = true;
       Log("Search: couldn't fill the search field (" + (f == null ? "none found" : f.Role + " '" + f.Name + "' states=" + f.States + " actions=" + f.Actions) + ")");
       return false;
