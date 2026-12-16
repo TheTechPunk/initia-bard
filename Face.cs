@@ -29,6 +29,7 @@ public class FacePrefs {
   public int right = -1, bottom = -1;           // the face's bottom-right corner on screen, physical px (-1: default)
   public int chatX = -1, chatY = -1, chatW = 0, chatH = 0;
   public bool chatPinned;
+  public bool keepWithCodex;                    // true: keep the face and Ctrl+Space while Codex runs (off by default)
   public bool classicToasts;                    // true: the toasts in the page's own window again (before 2.1.15x)
   public string pbExe, codexExe;                // remembered while they run, for the pre-flight's Fix buttons
   public static string File { get { return Path.Combine(Setup.Home, "face.json"); } }
@@ -72,6 +73,10 @@ partial class BardApp {
       if (facePrefs.on) StartFace(); else StopFace();
     };
     menu.Items.Add(faceItem);
+    var keepItem = new ToolStripMenuItem("Keep the face while Codex runs") { Checked = facePrefs.keepWithCodex,
+      ToolTipText = "Off: while Codex is open, Lore's face and Ctrl+Space are in Codex (the Lore mod) and this face hides." };
+    keepItem.Click += delegate { facePrefs.keepWithCodex = !facePrefs.keepWithCodex; facePrefs.Save(); keepItem.Checked = facePrefs.keepWithCodex; };
+    menu.Items.Add(keepItem);
     faceTimer.Tick += delegate { FaceTick(); };
     dragTimer.Tick += delegate { DragTick(); };
   }
@@ -129,7 +134,8 @@ partial class BardApp {
   void RegisterFaceKeys() {
     if (hotkeys == null) return;
     hotkeys.Clear();
-    hkQuick = hotkeys.Add(1, Native.MOD_CONTROL, Keys.Space, delegate { ToggleQuick("ask"); });
+    // While Codex runs, Ctrl+Space is Codex's (the Lore mod's "Talk to Lore"), so Lore desktop doesn't take it.
+    hkQuick = codexYield ? true : hotkeys.Add(1, Native.MOD_CONTROL, Keys.Space, delegate { ToggleQuick("ask"); });
     hkUndo = hotkeys.Add(2, Native.MOD_CONTROL | Native.MOD_ALT, Keys.Z, delegate { var _ = UndoFromFace(); });
   }
 
@@ -407,14 +413,37 @@ partial class BardApp {
     if (faceWin == null) return;
     var fg = Native.GetForegroundWindow();
     if (fg != IntPtr.Zero && !Ours(fg)) { lastForeign = fg; fgApp = AppOf(fg); }
-    if (!faceWin.Visible && DateTime.Now >= hiddenUntil && !dragging) { using (new DpiScope()) faceWin.Show(); ReshapeFace(); }
     if ((DateTime.Now - lastProcScan).TotalSeconds >= 5) { lastProcScan = DateTime.Now; ScanProcesses(); }
+    CodexYieldTick();
+    if (!faceWin.Visible && DateTime.Now >= hiddenUntil && !dragging && !codexYield) { using (new DpiScope()) faceWin.Show(); ReshapeFace(); }
     if ((DateTime.Now - lastTopmost).TotalSeconds >= 3) { lastTopmost = DateTime.Now; faceWin.KeepOnTop(); if (glyph != null) glyph.KeepOnTop(); }
     if (glyph != null && glyphReady && !dragging) { bool show = faceWin.Visible; if (show && !glyph.Visible) glyph.ShowGlyph(); else if (!show && glyph.Visible) glyph.Hide(); }
-    Mic.SetFaceUp(faceWin.Visible);
+    Mic.SetFaceUp(faceWin.Visible || codexYield); // Hey Lore keeps listening; his answers show in Codex
     PushFace(false);
     if ((DateTime.Now - lastPresence).TotalSeconds >= 30) { lastPresence = DateTime.Now; var _ = Presence(); }
   }
+  // Codex comes first (the Director, 2026-12-16: "Lore desktop should surrender activation shortcut and face
+  // functionality in favor of Codex when Codex is open"). While Codex runs on this PC, the face, its chat and quick
+  // bar hide and Ctrl+Space goes back to Codex; the Lore mod there has the face, chat and Ctrl+Space. They come back
+  // when Codex closes. Tray > Lore's face > "Keep the face while Codex runs" turns this off.
+  bool codexYield;
+  void CodexYieldTick() {
+    bool yield = codexRunning && !facePrefs.keepWithCodex;
+    if (yield == codexYield) return;
+    codexYield = yield;
+    if (yield) {
+      if (faceWin != null && faceWin.Visible) faceWin.Hide();
+      if (glyph != null && glyph.Visible) glyph.Hide();
+      HideQuick(false);
+      if (chatWin != null && chatWin.Visible) chatWin.Hide();
+      Log("Codex is open: Lore's face and Ctrl+Space are Codex's until it closes.");
+    } else {
+      Log("Codex closed: Lore's face is back on this desktop.");
+    }
+    RegisterFaceKeys();
+    lastFaceState = null;
+  }
+
   string AppOf(IntPtr h) {
     uint pid = Native.ProcessOf(h); string name;
     if (!procNames.TryGetValue(pid, out name)) {
