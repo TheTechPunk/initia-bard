@@ -1,8 +1,15 @@
 // Pocket Bard, read and switched through the Java Access Bridge (PbBridge.cs). Port of tools/pb-helper/pb-helper.ps1,
 // whose flows were verified with Pocket Bard 3.2.4.
 //
-// SAFETY: the only action is the bridge's own "click" on a control found by its exact role and name. No keyboard
-// or mouse input is ever sent and the foreground window is never read or changed, so nothing can land in another app.
+// SAFETY: on the Director's PCs the only action is the bridge's own "click" on a control found by its exact role and
+// name. No keyboard or mouse input is ever sent and the foreground window is never read or changed, so nothing can
+// land in another app.
+// REAL INPUT, the cloud box only (the Director, 2026-12-16: "move everything to PB control via clicks on the VM ... I
+// want Lore to succeed at literally everything a human could do in PB"): where Claude's hands are on (hands.json,
+// "test box only"), Pocket Bard is put at a fixed place in front and every press is a real mouse click at the
+// control's on-screen centre from the same accessibility map (role, name, bounds), never a guessed pixel. That reaches
+// what the bridge can't press (the Intensity slider, tiles, a search box that refuses the bridge's text). Each action
+// still checks the result in the tree (state buttons, title, Pause/Play, slider value).
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -10,7 +17,7 @@ using System.Linq;
 
 public class PbNow {
   public bool running; public string scene; public string state; public bool? playing;
-  public int? intensity; // Pocket Bard's Intensity slider, 0-100: read only (it can't be set from outside)
+  public int? intensity; // Pocket Bard's Intensity slider, 0-100 (set only with real input, on the cloud box)
   public Dictionary<string, object> ToJson() {
     var d = new Dictionary<string, object>();
     d["running"] = running; d["scene"] = scene; d["state"] = state; d["playing"] = playing; d["intensity"] = intensity;
@@ -284,6 +291,12 @@ public static class PocketBard {
   public static string LastNote;
   public static PbNow Switch(string scene, string state) { return Switch(scene, state, null, null); }
   public static PbNow Switch(string scene, string state, string variation, Dictionary<string, int> ambience) {
+    long hw = Window();
+    if (hw == 0) throw new Exception("Pocket Bard is not open");
+    Arm(hw);
+    try { return SwitchCore(scene, state, variation, ambience); } finally { Disarm(); }
+  }
+  static PbNow SwitchCore(string scene, string state, string variation, Dictionary<string, int> ambience) {
     LastNote = null; SearchFailed = false; Scrolled = false;
     long hwnd = Window();
     if (hwnd == 0) throw new Exception("Pocket Bard is not open");
@@ -480,8 +493,12 @@ public static class PocketBard {
   }
 
   public static Dictionary<string, object> Catalog(string version) {
-    long hwnd = Window();
-    if (hwnd == 0) throw new Exception("Pocket Bard is not open");
+    long hw = Window();
+    if (hw == 0) throw new Exception("Pocket Bard is not open");
+    Arm(hw);
+    try { return CatalogCore(version, hw); } finally { Disarm(); }
+  }
+  static Dictionary<string, object> CatalogCore(string version, long hwnd) {
     Walk(hwnd);
     bool wasSceneView = SceneView();
     if (wasSceneView) Back(hwnd);
@@ -509,5 +526,136 @@ public static class PocketBard {
     if (startTab != "Scenes") { var t = Key("page tab|" + startTab); if (t != null) Press(t, "the " + startTab + " tab", hwnd, () => { var x = Key("page tab|" + startTab); return x != null && x.States.Contains("selected"); }); }
     if (wasSceneView) { var bar = NowPlayingBar(); if (bar != null) Press(bar, "the now-playing bar", hwnd, SceneView); }
     return outp;
+  }
+
+  /* ---------------- real input (the cloud box) ---------------- */
+  public static bool RealInput { get { return Hands.On; } }
+  // Where Pocket Bard sits on the box's 1920x1080 screen while Lore drives it (the taskbar stays clear below).
+  public const int PlaceX = 0, PlaceY = 0, PlaceW = 1600, PlaceH = 1000;
+  static void Arm(long hwnd) {
+    if (!RealInput) { Disarm(); return; }
+    var h = new IntPtr(hwnd);
+    Hands.Place(h, PlaceX, PlaceY, PlaceW, PlaceH);
+    PbBridge.Pump(200);
+    double sc = Hands.Scale(h);
+    // The bridge reports Java's logical pixels; a point outside Pocket Bard's window falls back to the bridge's action.
+    PbBridge.RealClick = i => {
+      var n = PbBridge.Nodes[i];
+      int x = (int)Math.Round((n.X + n.W / 2.0) * sc), y = (int)Math.Round((n.Y + n.H / 2.0) * sc);
+      if (!Hands.Inside(h, x, y)) return false;
+      Hands.Place(h, PlaceX, PlaceY, PlaceW, PlaceH);
+      Hands.ClickAt(x, y);
+      return true;
+    };
+    PbBridge.RealType = (i, text) => {
+      var n = PbBridge.Nodes[i];
+      int x = (int)Math.Round((n.X + n.W / 2.0) * sc), y = (int)Math.Round((n.Y + n.H / 2.0) * sc);
+      if (!Hands.Inside(h, x, y)) return false;
+      Hands.Place(h, PlaceX, PlaceY, PlaceW, PlaceH);
+      Hands.ClickAt(x, y); System.Threading.Thread.Sleep(120);
+      Hands.PressKeys("ctrl+a"); Hands.PressKeys("backspace");
+      if (!string.IsNullOrEmpty(text)) Hands.TypeText(text);
+      return true;
+    };
+  }
+  static void Disarm() { PbBridge.RealClick = null; PbBridge.RealType = null; }
+
+  static void OpenScene(long hwnd) {
+    Walk(hwnd);
+    if (SceneView()) return;
+    var bar = NowPlayingBar();
+    if (bar == null || bar.Name == "Select a scene") throw new Exception("No scene is playing in Pocket Bard. Pick one first.");
+    Press(bar, "the now-playing bar", hwnd, SceneView);
+  }
+  static PbNode IntensitySlider() {
+    var all = PbBridge.Nodes;
+    for (int i = 0; i < all.Count; i++) {
+      if (all[i].Role != "label" || all[i].Name != "Intensity") continue;
+      for (int j = i + 1; j < all.Count && j <= i + 4; j++) if (all[j].Role == "slider") return all[j];
+    }
+    return null;
+  }
+
+  // Intensity 0-100: drag the slider's thumb to the spot, read the value back, and correct up to three times.
+  public static PbNow SetIntensity(int want) {
+    want = Math.Max(0, Math.Min(100, want));
+    long hwnd = Window();
+    if (hwnd == 0) throw new Exception("Pocket Bard is not open");
+    if (!RealInput) throw new Exception("Pocket Bard's Intensity slider only moves with a real mouse, which Lore uses only on the cloud box");
+    Arm(hwnd);
+    try {
+      OpenScene(hwnd);
+      var h = new IntPtr(hwnd); double sc = Hands.Scale(h);
+      int? have = ReadIntensity();
+      double aim = want;
+      for (int attempt = 1; attempt <= 4; attempt++) {
+        var sl = IntensitySlider();
+        if (sl == null || sl.W <= 0) { DumpTree("no Intensity slider"); throw new Exception("Couldn't find Pocket Bard's Intensity slider on the scene page"); }
+        int y = (int)Math.Round((sl.Y + sl.H / 2.0) * sc);
+        int from = (int)Math.Round((sl.X + sl.W * (have ?? 50) / 100.0) * sc);
+        int to = (int)Math.Round((sl.X + sl.W * Math.Max(0, Math.Min(100, aim)) / 100.0) * sc);
+        Hands.Place(h, PlaceX, PlaceY, PlaceW, PlaceH);
+        if (have != null) Hands.DragTo(from, y, to, y); else Hands.ClickAt(to, y);
+        PbBridge.Pump(400); Walk(hwnd);
+        have = ReadIntensity();
+        if (have != null) LastIntensity = have;
+        if (have != null && Math.Abs(have.Value - want) <= 2) { Log("Intensity: " + have + " (asked " + want + ", " + attempt + " tries)"); return Read(hwnd); }
+        if (have != null) aim += want - have.Value; // the track's ends aren't the box's edges: nudge by what we missed
+      }
+      throw new Exception("Pocket Bard's intensity ended at " + (have == null ? "an unreadable value" : have.ToString()) + ", not " + want);
+    } finally { Disarm(); }
+  }
+
+  // Pause or play the scene that's on (Pause/Play on the scene page). Works through the bridge too.
+  public static PbNow SetPlaying(bool play) {
+    long hwnd = Window();
+    if (hwnd == 0) throw new Exception("Pocket Bard is not open");
+    Arm(hwnd);
+    try {
+      OpenScene(hwnd);
+      string press = play ? "Play" : "Pause", after = play ? "Pause" : "Play";
+      var b = Key("push button|" + press);
+      if (b != null) Press(b, press, hwnd, () => Key("push button|" + after) != null);
+      else if (Key("push button|" + after) == null) throw new Exception("Pocket Bard shows no Play or Pause button");
+      return Read(hwnd);
+    } finally { Disarm(); }
+  }
+
+  // The accessibility map, for building and checking the click map (hands op "pbtree").
+  public static Dictionary<string, object> Tree(bool place) {
+    long hwnd = Window();
+    if (hwnd == 0) throw new Exception("Pocket Bard is not open");
+    var h = new IntPtr(hwnd);
+    if (place && RealInput) { Hands.Place(h, PlaceX, PlaceY, PlaceW, PlaceH); PbBridge.Pump(300); }
+    Walk(hwnd);
+    var nodes = PbBridge.Nodes.Take(600).Select(n => (object)new Dictionary<string, object> {
+      { "i", n.Index }, { "d", n.Depth }, { "role", n.Role }, { "name", n.Name }, { "actions", n.Actions }, { "states", n.States },
+      { "value", n.Value }, { "x", n.X }, { "y", n.Y }, { "w", n.W }, { "h", n.H }, { "kids", n.Children } }).ToList();
+    return new Dictionary<string, object> { { "scale", Hands.Scale(h) }, { "count", PbBridge.Nodes.Count }, { "sceneView", SceneView() }, { "nodes", nodes } };
+  }
+
+  // One Pocket Bard action for Claude's hands (op "pb"), exactly as Lore runs it for a cue.
+  public static Dictionary<string, object> Job(Dictionary<string, object> a) {
+    Func<string, string> S = k => a != null && a.ContainsKey(k) && a[k] != null ? Convert.ToString(a[k], System.Globalization.CultureInfo.InvariantCulture) : null;
+    string action = (S("action") ?? "read").ToLowerInvariant();
+    long hwnd = Window();
+    PbNow now;
+    switch (action) {
+      case "read": now = Read(hwnd); break;
+      case "place": if (hwnd == 0) throw new Exception("Pocket Bard is not open"); Hands.Place(new IntPtr(hwnd), PlaceX, PlaceY, PlaceW, PlaceH); now = Read(hwnd); break;
+      case "switch": {
+        Dictionary<string, int> amb = null;
+        var ad = a != null && a.ContainsKey("ambience") ? a["ambience"] as Dictionary<string, object> : null;
+        if (ad != null) { amb = new Dictionary<string, int>(); foreach (var kv in ad) { int lv; if (int.TryParse(Convert.ToString(kv.Value), out lv)) amb[kv.Key] = Math.Max(0, Math.Min(3, lv)); } }
+        now = Switch(S("scene"), S("state"), S("variation"), amb); break;
+      }
+      case "intensity": { int v; if (!int.TryParse(S("value"), out v)) throw new Exception("intensity needs value 0-100"); now = SetIntensity(v); break; }
+      case "pause": now = SetPlaying(false); break;
+      case "play": now = SetPlaying(true); break;
+      case "back": if (hwnd == 0) throw new Exception("Pocket Bard is not open"); Arm(hwnd); try { Walk(hwnd); Back(hwnd); } finally { Disarm(); } now = Read(hwnd); break;
+      default: throw new Exception("pb action must be read, place, switch, intensity, pause, play or back");
+    }
+    var d = now.ToJson(); if (LastNote != null) d["note"] = LastNote;
+    return d;
   }
 }

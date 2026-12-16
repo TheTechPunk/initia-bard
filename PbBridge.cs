@@ -121,7 +121,9 @@ public static class PbBridge {
   // Put text into one text field from the latest walk (the bridge's setTextContents: no keystrokes, no focus change).
   // Used only for Pocket Bard's library search, as a last resort (the Director approved it, 3 Dec 2026).
   public static bool SetText(int index, string text) {
-    if (setText == null || index < 0 || index >= Nodes.Count) return false;
+    if (index < 0 || index >= Nodes.Count) return false;
+    if (RealType != null && Nodes[index].W > 0) { try { if (RealType(index, text)) return true; } catch { } }
+    if (setText == null) return false;
     try { return setText(vm, Acs[index], text); } catch { return false; }
   }
 
@@ -155,9 +157,16 @@ public static class PbBridge {
     } catch { return false; }
   }
 
+  // REAL INPUT (the cloud box only, PocketBard.RealInput): set while a Pocket Bard action runs there. A press becomes a
+  // real mouse click at the control's on-screen centre, and text a real click + typing, so anything a person can do in
+  // Pocket Bard works (sliders, tiles the bridge can't press, a search box that refuses the bridge's text). Null on the
+  // Director's PCs: the bridge's own action, no input, no focus change.
+  public static Func<int, bool> RealClick;
+  public static Func<int, string, bool> RealType;
   // Press one control from the latest walk with the bridge's "click" action.
   public static bool Click(int index) {
     if (index < 0 || index >= Nodes.Count) return false;
+    if (RealClick != null && Nodes[index].W > 0 && Nodes[index].H > 0) { try { if (RealClick(index)) return true; } catch { } }
     if (!Nodes[index].Has("click")) return false;
     IntPtr todo = Marshal.AllocHGlobal(TODO);
     try {
