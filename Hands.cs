@@ -26,7 +26,9 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 
 public static partial class Hands {
-  public static readonly string[] Ops = { "screenshot", "click", "move", "drag", "scroll", "type", "key", "run", "read", "write", "list", "windows", "focus", "ping" };
+  public static readonly string[] Ops = { "screenshot", "click", "move", "drag", "scroll", "type", "key", "run", "read", "write", "list", "windows", "focus", "ping", "restart" };
+  // Set by BardApp: restarts Lore Desktop the supported way (Restart(), --handover), after the job's answer is sent.
+  public static Action RestartLore;
   static string File_ { get { return Path.Combine(Setup.Home, "hands.json"); } }
   const int TextMax = 64 * 1024, ReadMax = 200 * 1024;
 
@@ -47,6 +49,7 @@ public static partial class Hands {
   public static Tuple<object, string> Do(string op, Dictionary<string, object> a) {
     using (new HandsDpi()) {
       switch (op) {
+        case "restart": if (RestartLore == null) throw new Exception("restart isn't wired up"); return R(Initia.D("restarting", true));
         case "ping": return R(Initia.D("version", Initia.Version, "machine", Environment.MachineName, "user", Environment.UserName, "screen", ScreenSize(), "foreground", Foreground()));
         case "screenshot": return Shot(Math.Max(0.1, Math.Min(1, Num(a, "scale", 0.6))), (long)Math.Max(30, Math.Min(95, Num(a, "quality", 70))));
         case "move": Native.SetCursorPos((int)Num(a, "x", 0), (int)Num(a, "y", 0)); return R(Initia.D("ok", true));
@@ -275,6 +278,7 @@ public static partial class Hands {
           BardApp.Log("Claude's hands: " + op + " failed: " + e.Message);
         }
         ini.HandsDone(done).Wait();
+        if (op == "restart" && RestartLore != null && done.ContainsKey("ok") && (bool)done["ok"]) { BardApp.Log("Claude's hands: restarting Lore Desktop."); RestartLore(); return; }
       } catch (Exception e) {
         fails++;
         if (fails == 1 || fails % 20 == 0) BardApp.Log("Claude's hands: can't reach Initia (" + (e.InnerException ?? e).Message + ")");
@@ -336,6 +340,8 @@ partial class BardApp {
     sm.Items.Add(item);
     // Before Lore has begun (setup not finished, e.g. Pocket Bard's bridge not found yet), the hands still work
     // from the saved pairing key, so Claude can finish the setup itself.
+    var ui = System.Threading.SynchronizationContext.Current;
+    Hands.RestartLore = () => { if (ui != null) ui.Post(_ => Restart(), null); else Restart(); };
     Initia own = null; string ownKey = null;
     Hands.Start(() => {
       if (initia != null) return initia;

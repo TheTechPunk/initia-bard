@@ -210,11 +210,15 @@ public class FaceWindow : Form {
   // Creates the window per-monitor aware and starts the page. Call once, on the UI thread.
   public async Task Start(string userData) {
     using (new DpiScope()) { CreateHandle(); web.CreateControl(); }
-    if (env == null) {
+    // A failed environment (e.g. no WebView2 runtime yet) is dropped, so the supervisor's next restart looks again
+    // instead of reusing the same failure until Lore restarts (seen on the cloud test box, 2026-12-16).
+    if (env == null || env.IsFaulted || env.IsCanceled) {
       CoreWebView2Environment.SetLoaderDllFolderPath(WebView2Setup.Dir);
       env = CoreWebView2Environment.CreateAsync(null, userData, new CoreWebView2EnvironmentOptions());
     }
-    await web.EnsureCoreWebView2Async(await env);
+    CoreWebView2Environment e;
+    try { e = await env; } catch { env = null; throw; }
+    await web.EnsureCoreWebView2Async(e);
     var core = web.CoreWebView2;
     var s = core.Settings;
     s.AreDefaultContextMenusEnabled = false; s.AreDevToolsEnabled = false; s.IsStatusBarEnabled = false;
