@@ -163,7 +163,9 @@ public static partial class Hands {
         p.Start(); p.BeginOutputReadLine(); p.BeginErrorReadLine();
         bool done = p.WaitForExit(timeout * 1000);
         if (!done) { try { p.Kill(true); } catch { } }
-        else p.WaitForExit();
+        // Bounded: an app the script started (Spotify, Pocket Bard) inherits the output pipes and keeps them open, so the
+        // no-argument WaitForExit (it waits for the pipes to close) never returned and the job stuck at "taken".
+        else p.WaitForExit(3000);
         string so, se; lock (o) so = o.ToString(); lock (e) se = e.ToString();
         return Initia.D("exit", done ? p.ExitCode : -1, "timedOut", !done, "stdout", Tail(so, TextMax), "stderr", Tail(se, TextMax));
       }
