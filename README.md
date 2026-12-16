@@ -70,11 +70,9 @@ Run `Lore.exe`. Setup opens on the first run, or later by double-clicking the tr
 
 The tray icon (Lore's d20 with a music note) is green when it's connected, amber when Pocket Bard is closed, red when something's wrong (hover
 over it for the reason), and grey when it isn't set up. Right-click it for quick commands:
-- **Open chat** (Lore's chat window; Initia's Lore page if the face is off), **Ask or note...** (Ctrl+Space),
-  **Undo Lore's last action** (Ctrl+Alt+Z)
+- **Open Lore in Initia**
 - **Next track**, **Combat music**, **Pause music cues**, **Mark this moment**, **Mute Lore (off the record)**
-- **Open Lore dashboard**
-- **Settings** › Pocket Bard check and re-scan, Setup..., Start with Windows, Lore's face, Stream Deck keys, Lore's
+- **Settings** › Pocket Bard check and re-scan, Setup..., Start with Windows, Lore's face, Lore Local API, Lore's
   mic, Lore's music device, logs, Export / Import config, Install / Uninstall (moving to the Config tab once it's final)
 - Check for updates (shows the running version), Quit
 
@@ -84,11 +82,10 @@ On when you install (or right-click the tray icon › **Lore's face**). A 48 px 
 everything (Codex must be *borderless windowed*, not exclusive fullscreen), hidden from screen sharing, and
 click-through everywhere except the face and whatever it is showing.
 
-- **Ctrl+Space** anywhere: the quick bar. Type and press Enter to ask Lore; **Tab** switches to Note, which goes into
-  tonight's session notes with its time. Esc closes it. Either way Codex gets the keyboard back.
-- **Ctrl+Alt+Z** anywhere: undo Lore's last action (needs Initia › Lore › Memory › Lore desktop › Undo).
-- **Click** the face: the chat window, the same conversation as your Discord DMs with Lore. **Drag** it to move it.
-- **Right-click**: talk (tap), mark this moment, switch up the track, pre-flight check, hide for 30 minutes, open Lore.
+- **Click** the face: Lore in Initia. **Drag** it to move it. (The desktop chat window, the Ctrl+Space quick bar and
+  Ctrl+Alt+Z were deleted 2026-12-16; chat with Lore in Initia, Discord or Codex.)
+- **Right-click**: open Lore in Initia, mark this moment, switch up the track, pre-flight check, hide for 30 minutes,
+  turn the face off.
 - The face shows Lore ready, listening, thinking, speaking, in trouble, muted, or the red crosshair in combat. Answers
   to "Hey Lore" and hero commands appear next to it; combat advice only while Codex is in front; nothing pops up
   while you're talking. 15 minutes before a game it runs a pre-flight check with one-click fixes.
@@ -145,26 +142,7 @@ application to cut every computer off at once.
 | `Setup.cs` | Bridge on/off, the DLL copy, settings (key encrypted with DPAPI), Start with Windows |
 | `Updater.cs` | Auto-update: check, download, verify, swap the exe, restart |
 | `Reports.cs` | Error reports to Initia for Lore (queued on disk while offline; no keys, tokens or file contents) |
-| `LocalApi.cs`, `Deck.cs` | Stream Deck keys: the Lore Local API on 127.0.0.1 ([LOCAL_API.md](LOCAL_API.md)) and the commands behind each key |
-| `streamdeck/` | The Initia Lore Stream Deck plugin (Node, Elgato SDK); released as `InitiaLore.streamDeckPlugin` |
-
-## Stream Deck keys
-
-Four live keys for the bottom row of a Stream Deck: **Lore** (tap, then speak; shows his face and turns to Trouble
-when something breaks), **Pocket Bard** (scene, music state and status; press = switch up the track silently,
-hold 1 s = back), **Combat** (Start; in a fight round and Malice, press ends it) and **Mark** (bookmark this minute;
-keep talking within 3 s for a spoken note).
-
-1. Right-click the Initia Bard tray icon and tick **Stream Deck keys** (off until you do).
-2. Download **[InitiaLore.streamDeckPlugin](https://github.com/TheTechPunk/initia-bard/releases/download/lore-desktop-latest/InitiaLore.streamDeckPlugin)**
-   and double-click it. The Stream Deck app installs it.
-3. In the Stream Deck app, open the **Initia Lore** group on the right and drag Lore, Pocket Bard, Combat and Mark
-   onto the keys you want.
-
-The plugin talks only to Initia Bard on this PC ([LOCAL_API.md](LOCAL_API.md)) and holds no keys. A key that says
-"Initia Bard not linked" means the tick in step 1 is off or Initia Bard isn't running. Tap to talk listens through
-your Discord track for now, so your Discord mic must be on. Mark and undo need the Lore desktop flags on in Initia
-(Lore > Memory > Lore desktop); until then marks wait on this PC and go up later.
+| `LocalApi.cs`, `Deck.cs` | The Lore Local API on 127.0.0.1 ([LOCAL_API.md](LOCAL_API.md)) and its commands (face menu, tray, ears) |
 
 ## Lore at the table (recording the voice channel)
 
@@ -196,7 +174,7 @@ user can open it) and the ears ([`ears/mic.mjs`](ears/mic.mjs)) hear "Hey Lore" 
 
 - A tiny offline keyword spotter (sherpa-onnx KWS, ~5 MB, no key) listens for "Hey Lore" on every word, next to the
   same streaming recognizer as before. Tonight's campaign names come from Initia as hotwords for that recognizer.
-- "Hey Lore" and the Stream Deck Lore key work with Discord muted. Plain table talk is put on the record only when
+- "Hey Lore" works with Discord muted. Plain table talk is put on the record only when
   Discord also heard you (mute and push-to-talk still mean off the record), unless **Record me even while Discord has
   me muted** is ticked.
 - **Ready beep in my headset only** plays the "I'm listening" chirp on the chosen **Headset**, not in the channel.

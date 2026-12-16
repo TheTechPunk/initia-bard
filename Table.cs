@@ -2,9 +2,8 @@
 // the music and the room mic, while the Director plays from the Mac. That PC needs Lore's hands, not Lore's mouth:
 // record the table (the ears), play Pocket Bard, and take music cues. Initia decides: the Director marks a paired
 // computer "Table display" (Initia > Settings > Music > Computers), Initia refuses that device key everything but
-// music and recording (src/bard.js tableAllows), and says role "table" on every poll. Here the app follows: Lore's face,
-// chat, quick bar, undo and the local mic stay off; Pocket Bard, the ears, push cues, updates and the Stream Deck's
-// music keys keep working. Unmarking the computer in Initia brings everything back on the next poll.
+// music and recording (src/bard.js tableAllows), and says role "table" on every poll. Here the app follows: Lore's face
+// and the local mic stay off; Pocket Bard, the ears, push cues and updates keep working. Unmarking the computer in Initia brings everything back on the next poll.
 using System;
 using System.Collections.Generic;
 using System.Windows.Forms;
@@ -24,11 +23,11 @@ partial class BardApp {
     return true;
   }
 
-  // The tray for a table display: the Director's chat, Ask/note, Undo, the face and the local mic are hidden.
-  void TableMenu(ContextMenuStrip menu, ToolStripItem askItem, ToolStripItem undoItem) {
+  // The tray for a table display: the Director's Lore link, the face and the local mic are hidden.
+  void TableMenu(ContextMenuStrip menu) {
     if (!TableMode) return;
     foreach (ToolStripItem it in menu.Items)
-      if (it == askItem || it == undoItem || it.Text == "Open chat" || it.Text == "Open Lore dashboard") it.Visible = false;
+      if (it.Text == "Open Lore in Initia") it.Visible = false;
     var settingsItem = FindItem(menu.Items, "Settings") as ToolStripMenuItem;
     if (settingsItem != null)
       foreach (ToolStripItem it in settingsItem.DropDownItems)

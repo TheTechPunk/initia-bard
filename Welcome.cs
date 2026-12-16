@@ -326,8 +326,6 @@ partial class BardApp {
     bool codex = false;
     foreach (var name in new[] { "Codex", "DrawSteelCodex" }) { try { if (Process.GetProcessesByName(name).Length > 0) codex = true; } catch { } }
     list.Add(codex ? Check("codex", "pc", "Codex", "green", "Running", null, null) : Check("codex", "pc", "Codex", "amber", "Not running (fine until the game)", "launch:codex", "Open"));
-    if (FaceOn) list.Add(hkQuick && hkUndo ? Check("hotkeys", "pc", "Hotkeys", "green", "Ctrl+Space, Ctrl+Alt+Z", null, null)
-      : Check("hotkeys", "pc", "Hotkeys", "amber", "Another app holds " + (!hkQuick ? "Ctrl+Space" : "Ctrl+Alt+Z"), "hotkeys.retry", "Retry"));
     list.Add(Setup.Autostart ? Check("autostart", "pc", "Starts with Windows", "green", "Yes", null, null) : Check("autostart", "pc", "Starts with Windows", "amber", "No: start me by hand before the game", "autostart.on", "Turn on"));
 
     // Lore's modules: crew B's supervisor when it's in this build, otherwise a look at each one.

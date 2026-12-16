@@ -111,7 +111,7 @@ public static class Installer {
       lt.InvokeMember("TargetPath", BindingFlags.SetProperty, null, lnk, new object[] { Exe });
       lt.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, lnk, new object[] { Dir });
       lt.InvokeMember("IconLocation", BindingFlags.SetProperty, null, lnk, new object[] { Exe + ",0" });
-      lt.InvokeMember("Description", BindingFlags.SetProperty, null, lnk, new object[] { "Lore's face, quick bar and chat, and Initia's music in Pocket Bard" });
+      lt.InvokeMember("Description", BindingFlags.SetProperty, null, lnk, new object[] { "Lore's face and Initia's music in Pocket Bard" });
       lt.InvokeMember("Save", BindingFlags.InvokeMethod, null, lnk, null);
     } finally {
       if (lnk != null) Marshal.ReleaseComObject(lnk);
@@ -191,7 +191,7 @@ class InstallForm : Form {
     y = Box(startMenu, "Start menu shortcut (" + Installer.Title + ")", true, y);
     y = Box(desktop, "Desktop shortcut", true, y);
     y = Box(autostart, "Start when I sign in to Windows", true, y);
-    y = Box(face, "Show Lore's face (Ctrl+Space to ask or note, click it to chat)", !File.Exists(FacePrefs.File) || FacePrefs.Load().on, y);
+    y = Box(face, "Show Lore's face (click it for Lore in Initia)", !File.Exists(FacePrefs.File) || FacePrefs.Load().on, y);
     if (Brand.IsLore) {
       bool found = File.Exists(Path.Combine(Setup.Home, "settings.json"));
       var info = new LinkLabel { Left = 18, Top = y + 4, Width = 450, Height = 22 };

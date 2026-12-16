@@ -3,16 +3,15 @@
 // On when "Lore's face" is ticked in the tray menu or at install (Install.cs) (face.json "on"). Then:
 //   - a 48 px face in the bottom-right corner (drag it anywhere), always on top of Codex, click-through around it,
 //     hidden from screen sharing. Its state is the Lore Local API state (Deck.cs DeckState); the page adds the pill.
-//   - Ctrl+Space anywhere: the quick bar (Ask, or Tab for a Note). Enter sends it and gives the keyboard back.
-//   - Ctrl+Alt+Z anywhere: undo Lore's last action (the same as the Stream Deck's undo key), answered on the face.
-//   - click the face: the chat window (the Director's one conversation with Lore, shared with Discord DMs).
-//   - right-click: everything else (talk, mark, switch the track, pre-flight, hide for 30 min, open Lore in Initia).
-//   - the T-15 pre-flight: Initia's checks plus this PC's (Pocket Bard, Codex, ears, keys, hotkeys), one-click fixes.
+//   - click the face: Lore in Initia. (The desktop chat window, the Ctrl+Space quick bar and Ctrl+Alt+Z undo were
+//     deleted on 2026-12-16, bloat review: chat lives in Initia, Discord and the Codex Lore mod.)
+//   - right-click: a short menu (open Lore, mark, switch the track, pre-flight, hide for 30 min, turn off).
+//   - the T-15 pre-flight: Initia's checks plus this PC's (Pocket Bard, Codex, ears, Local API), one-click fixes.
 //   - context: the page is told which app is in front ("codex" or "other"); advice only shows over Codex.
 //   - presence: a heartbeat to Initia every 30 s (POST /bard/lore/presence), so Initia's own pop-up and the Codex
 //     panel's chat can step aside (each behind its own Initia flag).
 // The face needs Lore's ears to tell it when Lore listens, speaks or hears the Director talking, so turning the face on
-// also starts the Local API for this run (without ticking "Stream Deck keys").
+// also starts the Local API for this run.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -29,7 +28,7 @@ public class FacePrefs {
   public int right = -1, bottom = -1;           // the face's bottom-right corner on screen, physical px (-1: default)
   public int chatX = -1, chatY = -1, chatW = 0, chatH = 0;
   public bool chatPinned;
-  public bool keepWithCodex;                    // true: keep the face and Ctrl+Space while Codex runs (off by default)
+  public bool keepWithCodex;                    // true: keep the face while Codex runs (off by default)
   public bool classicToasts;                    // true: the toasts in the page's own window again (before 2.1.15x)
   public string pbExe, codexExe;                // remembered while they run, for the pre-flight's Fix buttons
   public static string File { get { return Path.Combine(Setup.Home, "face.json"); } }
@@ -43,17 +42,12 @@ public class FacePrefs {
 partial class BardApp {
   FacePrefs facePrefs;
   readonly ToolStripMenuItem faceItem = new ToolStripMenuItem("Lore's face");
-  FaceWindow faceWin, quickWin, chatWin;
-  // The chat window has an ask in flight (chat.js says {t:"busy"}): the face shows thinking. Expires after 90 s in case
-  // the page never says it's done.
-  DateTime chatBusyAt = DateTime.MinValue;
-  bool ChatBusy { get { return (DateTime.Now - chatBusyAt).TotalSeconds < 90; } }
+  FaceWindow faceWin;
   // The face itself, drawn by Bard with true transparency (FaceGlyph.cs) from the page's frames. Older Initia pages
   // never send a frame, and then the page draws the face in its own (clipped) window as before.
   FaceGlyph glyph; float glyphX, glyphY; bool glyphReady;
   Rectangle glyphHot = Rectangle.Empty;
   float glyphScale = 1f; // screen px per CSS px of the last frame (for mapping a toast click back to the page)
-  Hotkeys hotkeys; bool hkQuick, hkUndo;
   readonly System.Windows.Forms.Timer faceTimer = new System.Windows.Forms.Timer { Interval = 400 };
   readonly System.Windows.Forms.Timer dragTimer = new System.Windows.Forms.Timer { Interval = 10 };
   string lastFaceState; DateTime lastPresence = DateTime.MinValue, lastTopmost = DateTime.MinValue, lastProcScan = DateTime.MinValue, hiddenUntil = DateTime.MinValue;
@@ -66,7 +60,7 @@ partial class BardApp {
   void AddFaceMenu(ToolStrip menu) {
     facePrefs = FacePrefs.Load();
     faceItem.Checked = facePrefs.on;
-    faceItem.ToolTipText = "Lore's floating face: Ctrl+Space to ask or note, Ctrl+Alt+Z to undo, click for chat.";
+    faceItem.ToolTipText = "Lore's floating face: click for Lore in Initia, right-click for a few quick things.";
     faceItem.Click += delegate {
       facePrefs = FacePrefs.Load(); facePrefs.on = !facePrefs.on; facePrefs.Save();
       faceItem.Checked = facePrefs.on;
@@ -74,7 +68,7 @@ partial class BardApp {
     };
     menu.Items.Add(faceItem);
     var keepItem = new ToolStripMenuItem("Keep the face while Codex runs") { Checked = facePrefs.keepWithCodex,
-      ToolTipText = "Off: while Codex is open, Lore's face and Ctrl+Space are in Codex (the Lore mod) and this face hides." };
+      ToolTipText = "Off: while Codex is open, Lore's face is in Codex (the Lore mod) and this face hides." };
     keepItem.Click += delegate { facePrefs.keepWithCodex = !facePrefs.keepWithCodex; facePrefs.Save(); keepItem.Checked = facePrefs.keepWithCodex; };
     menu.Items.Add(keepItem);
     faceTimer.Tick += delegate { FaceTick(); };
@@ -104,13 +98,9 @@ partial class BardApp {
   async Task OpenFaceWindows() {
     string key = Setup.Unprotect(settings.deviceKey), profile = Path.Combine(Setup.Home, "face-profile");
     faceWin = new FaceWindow(FaceKind.Face, settings.url, key, "face.html");
-    quickWin = new FaceWindow(FaceKind.Quick, settings.url, key, "quick.html");
-    chatWin = new FaceWindow(FaceKind.Chat, settings.url, key, "chat.html");
-    foreach (var w in new[] { faceWin, quickWin, chatWin }) w.Message += OnFaceMessage;
-    quickWin.Deactivate += delegate { if (quickWin.Visible) quickWin.Hide(); };
-    chatWin.TopMost = facePrefs.chatPinned;
+    faceWin.Message += OnFaceMessage;
     glyph = new FaceGlyph(); glyph.Create(); glyphReady = false;
-    glyph.Clicked += delegate { if (chatWin != null && chatWin.Visible && chatWin.ContainsFocus) HideChat(); else ShowChat(); };
+    glyph.Clicked += delegate { RunFix("open:lore"); };
     glyph.DragStarted += delegate { BeginDrag(); };
     glyph.MenuWanted += delegate { ShowFaceMenu(); };
     // A click on a toast the page drew into the frame: back to the page, in CSS px from the frame's top-left.
@@ -118,30 +108,17 @@ partial class BardApp {
     // The wheel over a card the page drew into the frame: the page scrolls the card (dy > 0 = down, in wheel notches * 120).
     glyph.WheeledAt += (p, d) => { if (faceWin != null) faceWin.Post(Initia.D("t", "glyphWheel", "x", p.X / glyphScale, "y", p.Y / glyphScale, "dy", -d)); };
     await faceWin.Start(profile);
-    await quickWin.Start(profile);
-    await chatWin.Start(profile);
     // The face: bottom-right of the main screen, or where the Director left it.
     var anchor = FaceAnchor();
     using (new DpiScope()) faceWin.Show();
     faceWin.Place(new Rectangle(anchor.X - 56, anchor.Y - 56, 56, 56), true);
-    hotkeys = new Hotkeys();
-    RegisterFaceKeys();
     if (!DeckOn) { StartDeck(); startedDeckForFace = DeckOn; }
     lastFaceState = null; faceTimer.Start();
-    Log("Lore's face is on (hotkeys: Ctrl+Space " + (hkQuick ? "ok" : "taken") + ", Ctrl+Alt+Z " + (hkUndo ? "ok" : "taken") + ").");
-    if (!hkQuick || !hkUndo) tray.ShowBalloonTip(5000, "Lore's face", "Another app already uses " + (!hkQuick ? "Ctrl+Space" : "Ctrl+Alt+Z") + ". Right-click the face for the same things.", ToolTipIcon.Info);
-  }
-  void RegisterFaceKeys() {
-    if (hotkeys == null) return;
-    hotkeys.Clear();
-    // While Codex runs, Ctrl+Space is Codex's (the Lore mod's "Talk to Lore"), so Lore desktop doesn't take it.
-    hkQuick = codexYield ? true : hotkeys.Add(1, Native.MOD_CONTROL, Keys.Space, delegate { ToggleQuick("ask"); });
-    hkUndo = hotkeys.Add(2, Native.MOD_CONTROL | Native.MOD_ALT, Keys.Z, delegate { var _ = UndoFromFace(); });
+    Log("Lore's face is on.");
   }
 
   void StopFace() {
     faceTimer.Stop(); dragTimer.Stop(); dragging = false;
-    if (hotkeys != null) { hotkeys.Dispose(); hotkeys = null; }
     CloseFaceWindows();
     if (startedDeckForFace && !settings.localApi) StopDeck();
     startedDeckForFace = false;
@@ -149,8 +126,8 @@ partial class BardApp {
   }
   [MethodImpl(MethodImplOptions.NoInlining)]
   void CloseFaceWindows() {
-    foreach (var w in new[] { faceWin, quickWin, chatWin }) if (w != null) try { w.Quitting = true; w.Close(); w.Dispose(); } catch { }
-    faceWin = quickWin = chatWin = null;
+    if (faceWin != null) try { faceWin.Quitting = true; faceWin.Close(); faceWin.Dispose(); } catch { }
+    faceWin = null;
     if (glyph != null) try { glyph.Close(); glyph.Dispose(); } catch { }
     glyph = null; glyphReady = false;
   }
@@ -217,8 +194,6 @@ partial class BardApp {
     var r = faceWin.ScreenRect();
     faceWin.Place(new Rectangle(a.X - r.Width, a.Y - r.Height, r.Width, r.Height), false);
     PlaceGlyph(a, null);
-    if (chatWin != null && chatWin.Visible) chatWin.Place(ChatRect(a), false);
-    if (quickWin != null && quickWin.Visible) HideQuick(false);
     if ((Native.GetAsyncKeyState(0x01) & 0x8000) == 0) {
       dragTimer.Stop(); dragging = false;
       facePrefs.right = a.X; facePrefs.bottom = a.Y; facePrefs.Save();
@@ -256,63 +231,8 @@ partial class BardApp {
     if (show) glyph.ShowGlyph(); else if (glyph.Visible) glyph.Hide();
   }
 
-  // ---- the quick bar, the chat ----
-  // How many screen px one CSS px of the Lore pages takes (the page says; else the window's DPI).
-  float UiScale { get { return faceScale > 0 ? faceScale : (faceWin != null ? faceWin.DpiScale : 1f); } }
-  // The top edge of Lore's face on screen: the chat and quick bar sit just above it, right edges lined up with it.
-  int FaceTop(Point a) {
-    var b = glyph != null && glyphReady ? glyph.Box : Rectangle.Empty;
-    return b.IsEmpty ? a.Y - (int)(56 * UiScale) : b.Top;
-  }
-  void ToggleQuick(string mode) {
-    if (quickWin == null) return;
-    if (quickWin.Visible) { HideQuick(true); return; }
-    RememberForeign();
-    float s = UiScale;
-    int w = (int)(560 * s), h = (int)(56 * s);
-    var a = FaceAnchor(); var wa = Native.WorkArea(new Point(a.X - 30, a.Y - 30));
-    int x = Math.Max(wa.Left + 8, a.X - w), y = FaceTop(a) - (int)(8 * s) - h;
-    if (y < wa.Top + 8) y = wa.Top + 8;
-    quickWin.Place(new Rectangle(x, y, w, h), true);
-    quickWin.RoundCorners(w, h, (int)Math.Round(14 * s)); // .qbar's border-radius in desktop.css
-    using (new DpiScope()) { quickWin.Show(); quickWin.Activate(); }
-    Native.SetForegroundWindow(quickWin.Handle);
-    quickWin.FocusPage();
-    quickWin.Post(Initia.D("t", "show", "mode", mode));
-  }
-  void HideQuick(bool giveBack) { if (quickWin != null && quickWin.Visible) quickWin.Hide(); if (giveBack) RestoreFocus(); }
-  // view: "activity" opens the chat window on Lore's Activity dashboard (the same feed as Initia's Lore › Activity).
-  void ShowChat(string view = null) {
-    if (chatWin == null) return;
-    RememberForeign();
-    if (!chatWin.Visible) chatWin.Place(ChatRect(), false);
-    using (new DpiScope()) { chatWin.Show(); chatWin.Activate(); }
-    chatWin.FocusPage();
-    var m = Initia.D("t", "show"); if (view != null) m["view"] = view;
-    chatWin.Post(m);
-  }
-  // The chat hangs off Lore's face (Director, 2026-12-03): bottom-right just above the face, right edges lined up. Only
-  // its size is remembered; it follows the face when you drag the face.
-  Rectangle ChatRect() { return ChatRect(FaceAnchor()); }
-  Rectangle ChatRect(Point a) {
-    float s = UiScale;
-    var p = facePrefs; var wa = Native.WorkArea(new Point(a.X - 30, a.Y - 30));
-    int bottom = FaceTop(a) - (int)(8 * s);
-    int w = p.chatW > 200 ? p.chatW : (int)(420 * s);
-    int h = p.chatH > 200 ? p.chatH : (int)(640 * s);
-    w = Math.Min(w, wa.Width - 16); h = Math.Min(h, bottom - wa.Top - 8);
-    if (h < (int)(240 * s)) h = Math.Min((int)(240 * s), wa.Height - 16); // face near the top of the screen: overlap rather than vanish
-    int x = Math.Max(wa.Left + 8, Math.Min(a.X - w, wa.Right - w - 8));
-    int y = Math.Max(wa.Top + 8, bottom - h);
-    return new Rectangle(x, y, w, h);
-  }
-  void HideChat() {
-    if (chatWin == null || !chatWin.Visible) return;
-    var r = chatWin.ScreenRect(); facePrefs.chatX = r.X; facePrefs.chatY = r.Y; facePrefs.chatW = r.Width; facePrefs.chatH = r.Height; facePrefs.Save();
-    chatWin.Hide(); RestoreFocus();
-  }
   bool Ours(IntPtr h) {
-    foreach (var w in new[] { faceWin, quickWin, chatWin }) if (w != null && w.IsHandleCreated && w.Handle == h) return true;
+    if (faceWin != null && faceWin.IsHandleCreated && faceWin.Handle == h) return true;
     return Native.ProcessOf(h) == (uint)Process.GetCurrentProcess().Id;
   }
   void RememberForeign() { var h = Native.GetForegroundWindow(); if (h != IntPtr.Zero && !Ours(h)) lastForeign = h; }
@@ -324,21 +244,14 @@ partial class BardApp {
     switch (t) {
       case "ready": lastFaceState = null; PushFace(true); break;
       case "layout": if (from == faceWin) { faceScale = PageScale(m); ApplyFaceLayout(m.ContainsKey("rects") ? m["rects"] : null); } break;
-      case "open": if (Initia.S(m, "what") == "chat") { if (chatWin != null && chatWin.Visible && chatWin.ContainsFocus) HideChat(); else ShowChat(); } break;
-      case "drag": if (from == faceWin) BeginDrag(); else if (from == chatWin) chatWin.DragMove(); break;
+      case "open": if (Initia.S(m, "what") == "chat") RunFix("open:lore"); break; // the desktop chat is gone: Lore in Initia
+      case "drag": if (from == faceWin) BeginDrag(); break;
       case "faceFrame": if (from == faceWin) OnFaceFrame(m); break;
       case "menu": ShowFaceMenu(); break;
-      case "busy": if (from == chatWin) { chatBusyAt = Equals(m.ContainsKey("on") ? m["on"] : null, true) ? DateTime.Now : DateTime.MinValue; PushFace(false); } break;
       case "refocus": RestoreFocus(); break;
       case "cmd": { var id = Initia.S(m, "id"); var _ = FaceCmd(Initia.S(m, "cmd"), from, id); break; }
       case "fix": RunFix(Initia.S(m, "fix")); break;
       case "config.get": case "config.set": OnConfig(from, m); break; // Config.cs
-      case "submit":
-        HideQuick(true);
-        if (faceWin != null) faceWin.Post(Initia.D("t", "submit", "mode", Initia.S(m, "mode") == "note" ? "note" : "ask", "text", Initia.S(m, "text")));
-        break;
-      case "close": if (from == quickWin) HideQuick(true); else if (from == chatWin) HideChat(); break;
-      case "pin": if (chatWin != null) { chatWin.TopMost = Equals(m.ContainsKey("on") ? m["on"] : null, true); facePrefs.chatPinned = chatWin.TopMost; facePrefs.Save(); } break;
     }
   }
 
@@ -351,34 +264,18 @@ partial class BardApp {
     r["t"] = "ack"; r["id"] = id;
     if (from != null) from.Post(r);
   }
-  async Task UndoFromFace() {
-    if (faceWin == null) return;
-    faceWin.Post(Initia.D("t", "toast", "text", "Undoing.", "tone", "info"));
-    Dictionary<string, object> r;
-    try { r = await DeckCommand("undo.last", new Dictionary<string, object>(), new LocalApi.Client { name = "face" }); }
-    catch (Exception e) { r = Fail(e.Message); }
-    bool ok = Equals(r.ContainsKey("ok") ? r["ok"] : null, true);
-    var res = r.ContainsKey("result") ? r["result"] as Dictionary<string, object> : null;
-    faceWin.Post(Initia.D("t", "toast", "text", ok ? (Initia.S(res, "answer") ?? "Undone.") : (Initia.S(r, "error") ?? "Nothing to undo."), "tone", ok ? "info" : "warn"));
-  }
   void FaceMenuCmd(string cmd) { var _ = FaceCmd(cmd, faceWin, "menu"); }
 
+  // Right-click on the face (pared down 2026-12-16, bloat review: chat, Activity, Config, Ask or note, Undo, Talk to
+  // Lore and Classic toasts left; Config and the rest are in the tray menu).
   void ShowFaceMenu() {
     var menu = new ContextMenuStrip { ShowImageMargin = false, ShowCheckMargin = false };
-    menu.Items.Add("Open chat", null, delegate { ShowChat(); });
-    menu.Items.Add("Lore's activity", null, delegate { ShowChat("activity"); });
-    menu.Items.Add("Config...", null, delegate { ShowConfig(); });
-    menu.Items.Add(new ToolStripMenuItem("Ask or note...", null, delegate { ToggleQuick("ask"); }) { ShortcutKeyDisplayString = hkQuick ? "Ctrl+Space" : null });
-    menu.Items.Add(new ToolStripMenuItem("Undo Lore's last action", null, delegate { var _ = UndoFromFace(); }) { ShortcutKeyDisplayString = hkUndo ? "Ctrl+Alt+Z" : null });
-    menu.Items.Add(new ToolStripSeparator());
-    menu.Items.Add("Talk to Lore (tap)", null, delegate { FaceMenuCmd("talk.tap"); });
+    menu.Items.Add(new ToolStripMenuItem("Open Lore in Initia", null, delegate { RunFix("open:lore"); }) { Font = new Font(menu.Font, FontStyle.Bold) });
     menu.Items.Add("Mark this moment", null, delegate { FaceMenuCmd("mark.tap"); });
     menu.Items.Add("Switch up the track", null, delegate { FaceMenuCmd("pb.next"); });
-    menu.Items.Add("Pre-flight check", null, delegate { if (faceWin != null) faceWin.Post(Initia.D("t", "preflight")); });
     menu.Items.Add(new ToolStripSeparator());
+    menu.Items.Add("Pre-flight check", null, delegate { if (faceWin != null) faceWin.Post(Initia.D("t", "preflight")); });
     menu.Items.Add("Hide for 30 minutes", null, delegate { hiddenUntil = DateTime.Now.AddMinutes(30); if (faceWin != null) faceWin.Hide(); });
-    menu.Items.Add("Open Lore in Initia", null, delegate { RunFix("open:lore"); });
-    menu.Items.Add(new ToolStripMenuItem("Classic toasts", null, delegate { facePrefs.classicToasts = !facePrefs.classicToasts; facePrefs.Save(); lastFaceState = null; PushFace(true); }) { Checked = facePrefs.classicToasts });
     menu.Items.Add("Turn off Lore's face", null, delegate { facePrefs.on = false; facePrefs.Save(); faceItem.Checked = false; StopFace(); });
     menu.Closed += delegate { RestoreFocus(); var t = new System.Windows.Forms.Timer { Interval = 5000 }; t.Tick += delegate { t.Stop(); t.Dispose(); menu.Dispose(); }; t.Start(); };
     menu.Show(Cursor.Position);
@@ -398,7 +295,6 @@ partial class BardApp {
         }
         case "api.on": settings = Setup.Load(); settings.localApi = true; Setup.Save(settings); deckItem.Checked = true; StartDeck(); break;
         case "ears.restart": { var _ = Ears.Ensure(settings.url, Setup.Unprotect(settings.deviceKey)); break; }
-        case "hotkeys.retry": RegisterFaceKeys(); break;
         case "open:lore-desktop": Process.Start(settings.url.TrimEnd('/') + "/#/lore/memory"); break;
         case "open:lore": Process.Start(settings.url.TrimEnd('/') + "/#/lore"); break;
         case "open:spotify": Process.Start(settings.url.TrimEnd('/') + "/api/spotify/login"); break;
@@ -423,8 +319,8 @@ partial class BardApp {
     if ((DateTime.Now - lastPresence).TotalSeconds >= 30) { lastPresence = DateTime.Now; var _ = Presence(); }
   }
   // Codex comes first (the Director, 2026-12-16: "Lore desktop should surrender activation shortcut and face
-  // functionality in favor of Codex when Codex is open"). While Codex runs on this PC, the face, its chat and quick
-  // bar hide and Ctrl+Space goes back to Codex; the Lore mod there has the face, chat and Ctrl+Space. They come back
+  // functionality in favor of Codex when Codex is open"). While Codex runs on this PC, the face hides; the Lore mod
+  // there has the face, chat and Ctrl+Space. They come back
   // when Codex closes. Tray > Lore's face > "Keep the face while Codex runs" turns this off.
   bool codexYield;
   void CodexYieldTick() {
@@ -434,13 +330,10 @@ partial class BardApp {
     if (yield) {
       if (faceWin != null && faceWin.Visible) faceWin.Hide();
       if (glyph != null && glyph.Visible) glyph.Hide();
-      HideQuick(false);
-      if (chatWin != null && chatWin.Visible) chatWin.Hide();
-      Log("Codex is open: Lore's face and Ctrl+Space are Codex's until it closes.");
+      Log("Codex is open: Lore's face is Codex's until it closes.");
     } else {
       Log("Codex closed: Lore's face is back on this desktop.");
     }
-    RegisterFaceKeys();
     lastFaceState = null;
   }
 
@@ -473,14 +366,11 @@ partial class BardApp {
     s["fg"] = fgApp;
     s["nativeFace"] = true; // Bard draws the face (FaceGlyph.cs); the page sends frames
     s["glyphPill"] = !facePrefs.classicToasts; // and the toasts too, drawn into the same frame (clicks come back as glyphClick)
-    s["pinned"] = chatWin != null && chatWin.TopMost;
-    // For the face's look (faces.js): chat open = he looks up at it. (A chat ask in flight is lore.face "thinking".)
-    s["chat"] = chatWin != null && chatWin.Visible;
-    s["local"] = Initia.D("pb", now != null && now.running, "codex", codexRunning, "ears", Ears.Running, "api", DeckOn, "hotkeys", hkQuick && hkUndo);
+    s["local"] = Initia.D("pb", now != null && now.running, "codex", codexRunning, "ears", Ears.Running, "api", DeckOn);
     var json = new JavaScriptSerializer().Serialize(s);
     if (!force && json == lastFaceState) return;
     lastFaceState = json;
-    foreach (var w in new[] { faceWin, chatWin }) if (w != null) w.Post(s);
+    faceWin.Post(s);
   }
   async Task Presence() {
     if (initia == null) return;

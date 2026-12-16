@@ -1,5 +1,5 @@
-# Builds Lore Desktop (Lore.exe, .NET 8, desktop/LoreDesktop.csproj), Lore's ears (LoreEars.zip) and the Stream Deck
-# plugin on Windows and publishes them, with version.json (build, size, SHA-256, ears), as the "lore-desktop-latest"
+# Builds Lore Desktop (Lore.exe, .NET 8, desktop/LoreDesktop.csproj) and Lore's ears (LoreEars.zip) on Windows and
+# publishes them (the Stream Deck plugin was deleted 2026-12-16), with version.json (build, size, SHA-256, ears), as the "lore-desktop-latest"
 # release whenever main changes. Installed copies update themselves (and their ears) from that release.
 # Lore Desktop 1.0 (InitiaBard.exe, .NET Framework) was retired 2026-12-12 (Director's sprawl check): its frozen
 # "initia-bard-latest" release is left as it was and nothing builds it any more.
@@ -193,15 +193,6 @@ jobs:
           rm -f ogg.test.mjs music.test.mjs speech.test.mjs localear.test.mjs deck.test.mjs mic.test.mjs
           cd ..
           powershell -NoProfile -Command "Compress-Archive -Path ears\* -DestinationPath LoreEars.zip -Force"
-      # Lore's Stream Deck keys (streamdeck/, LOCAL_API.md): the plugin the Director double-clicks to install.
-      - name: Build the Stream Deck plugin
-        shell: bash
-        run: |
-          cd streamdeck
-          npm ci --no-audit --no-fund
-          npm test
-          npm run pack
-          cp dist/com.initia.lore.streamDeckPlugin ../InitiaLore.streamDeckPlugin
       - name: Version info
         shell: bash
         run: |
@@ -217,7 +208,6 @@ jobs:
           path: |
             Lore.exe
             LoreEars.zip
-            InitiaLore.streamDeckPlugin
             version.json
             lore-face-demo.png
             lore-face-demo.png.txt
@@ -229,8 +219,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete lore-desktop-latest --yes --cleanup-tag || true
-          gh release create lore-desktop-latest Lore.exe LoreEars.zip InitiaLore.streamDeckPlugin version.json --latest \
-            --title "Lore Desktop $LORE_LABEL (2.0.$LORE_BUILD)" --notes "Built from ${GITHUB_SHA::7}. Download Lore.exe and run it: it installs itself (Start menu, Start with Windows, Settings › Apps uninstaller) and updates itself, ears included. Stream Deck: double-click InitiaLore.streamDeckPlugin to install Lore's keys."
+          gh release create lore-desktop-latest Lore.exe LoreEars.zip version.json --latest \
+            --title "Lore Desktop $LORE_LABEL (2.0.$LORE_BUILD)" --notes "Built from ${GITHUB_SHA::7}. Download Lore.exe and run it: it installs itself (Start menu, Start with Windows, Settings › Apps uninstaller) and updates itself, ears included."
       - name: Tell Lore the refit is over
         if: always() && github.ref == 'refs/heads/main'
         continue-on-error: true

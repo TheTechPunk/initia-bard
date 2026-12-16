@@ -40,7 +40,7 @@ partial class BardApp {
       Supervisor.Register("face", "Lore's face",
         "Install or repair the WebView2 Runtime (Microsoft Edge WebView2), then turn the face off and on.",
         delegate { faceNotReadySince = DateTime.MinValue; StartFace(); },
-        delegate { if (FaceOn) { faceTimer.Stop(); dragTimer.Stop(); dragging = false; if (hotkeys != null) { hotkeys.Dispose(); hotkeys = null; } } CloseFaceWindows(); },
+        delegate { if (FaceOn) { faceTimer.Stop(); dragTimer.Stop(); dragging = false; } CloseFaceWindows(); },
         FaceCheck);
 
       Supervisor.Register("mic", "Lore's mic (local listening)",
