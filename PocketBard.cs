@@ -341,6 +341,8 @@ public static class PocketBard {
         if (bar == null) throw new Exception("Nothing is playing in Pocket Bard, so there is no music to set to " + state + ". Send a scene too.");
         Press(bar, "the now-playing bar", hwnd, SceneView);
       }
+      // A paused scene greys its mood buttons out and a real click on one does nothing (box pass, 17 Dec 2026): play first.
+      if (!On(Key("radio button|" + state)) && Key("push button|Play") != null) Press(Key("push button|Play"), "Play", hwnd, () => Key("push button|Pause") != null);
       if (!On(Key("radio button|" + state))) Press(Key("radio button|" + state), "the " + state + " button", hwnd, () => On(Key("radio button|" + state)));
     }
     if (!string.IsNullOrEmpty(variation) || ambience != null) LastNote = SetSound(hwnd, variation, ambience);
