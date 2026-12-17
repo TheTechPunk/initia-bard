@@ -571,7 +571,7 @@ public static class PocketBard {
     for (int i = 0; i < 2; i++) {
       var lib = Key("page tab|Library");
       if (lib == null || lib.W > 0 || SceneView()) return;
-      var back = Find(n => n.Role == "push button" && n.Name == "" && n.W > 0 && n.Y < 120 && n.X < 120);
+      var back = Find(n => n.Role == "push button" && (n.Name == "" || n.Name == "Close") && n.W > 0 && n.Y < 120 && n.X < 120);
       if (back == null) return;
       Press(back, "the Search page's back arrow", hwnd, () => { var l = Key("page tab|Library"); return l != null && l.W > 0; });
     }
