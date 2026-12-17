@@ -321,6 +321,7 @@ public static class PocketBard {
         if (SearchFailed || searchBroken) throw new Exception("Couldn't find '" + scene + "' in Pocket Bard: its search box wouldn't take text and scrolling the library didn't show the tile. If it's downloaded, open it in Pocket Bard by hand once.");
         throw new Exception("Scene '" + scene + "' isn't in Pocket Bard's library (searched and scrolled). Download it in Pocket Bard first.");
       }
+      tile = InView(tile, scene, hwnd);
       Press(tile, "the '" + scene + "' tile", hwnd, () => { var b = NowPlayingBar(); return (b != null && b.Name == scene) || (SceneView() && SceneTitle() == scene) || DetailPage(scene); });
       // A real click on a tile (the cloud box) opens the scene's details page (Preview / Play, the ambiences it adds);
       // the bridge's click action plays it straight away. Press that page's Play.
@@ -539,6 +540,21 @@ public static class PocketBard {
   public static bool RealInput { get { return Hands.On; } }
   // Where Pocket Bard sits on the box's 1920x1080 screen while Lore drives it (the taskbar stays clear below).
   public const int PlaceX = 0, PlaceY = 0, PlaceW = 1600, PlaceH = 1000;
+  // Real clicks only: a tile mostly under the header (top) or the now-playing bar (bottom) gets a wheel step toward the
+  // middle first. The last row of the library sat under the header at the end of the list (box pass, 17 Dec 2026).
+  static PbNode InView(PbNode tile, string scene, long hwnd) {
+    if (!RealInput || tile == null) return tile;
+    for (int i = 0; i < 4; i++) {
+      var bar = NowPlayingBar();
+      int barTop = bar != null && bar.W > 0 ? bar.Y : int.MaxValue;
+      int dir = tile.Y < HeaderBottom ? -1 : tile.Y + tile.H > barTop ? 1 : 0;
+      if (dir == 0 || tile.W <= 0) return tile;
+      if (!PbBridge.Wheel(hwnd, tile.X + tile.W / 2, Math.Max(HeaderBottom + 40, Math.Min(barTop - 40, tile.Y + tile.H / 2)), dir)) return tile;
+      PbBridge.Pump(350); Walk(hwnd);
+      tile = Tiles().FirstOrDefault(t => t.Name == scene) ?? tile;
+    }
+    return tile;
+  }
   // Logical y where Pocket Bard's header (title, Search, Announcements) ends over a scrolled list.
   const int HeaderBottom = 80;
   static void Arm(long hwnd) {
