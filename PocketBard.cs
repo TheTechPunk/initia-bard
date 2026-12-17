@@ -321,7 +321,10 @@ public static class PocketBard {
         if (SearchFailed || searchBroken) throw new Exception("Couldn't find '" + scene + "' in Pocket Bard: its search box wouldn't take text and scrolling the library didn't show the tile. If it's downloaded, open it in Pocket Bard by hand once.");
         throw new Exception("Scene '" + scene + "' isn't in Pocket Bard's library (searched and scrolled). Download it in Pocket Bard first.");
       }
-      Press(tile, "the '" + scene + "' tile", hwnd, () => { var b = NowPlayingBar(); return (b != null && b.Name == scene) || (SceneView() && SceneTitle() == scene); });
+      Press(tile, "the '" + scene + "' tile", hwnd, () => { var b = NowPlayingBar(); return (b != null && b.Name == scene) || (SceneView() && SceneTitle() == scene) || DetailPage(scene); });
+      // A real click on a tile (the cloud box) opens the scene's details page (Preview / Play, the ambiences it adds);
+      // the bridge's click action plays it straight away. Press that page's Play.
+      if (DetailPage(scene)) Press(Key("push button|Play"), "Play on the '" + scene + "' page", hwnd, () => { var b = NowPlayingBar(); return (b != null && b.Name == scene) || (SceneView() && SceneTitle() == scene); });
       if (chips != null && !SceneView()) ClearChips(hwnd);
       if (!SceneView()) Press(NowPlayingBar(), "the now-playing bar", hwnd, () => SceneView() && SceneTitle() == scene);
       if (ChipsOn.Count > 0) {
@@ -562,7 +565,7 @@ public static class PocketBard {
   }
   static void Disarm() { PbBridge.RealClick = null; PbBridge.RealType = null; }
 
-  // The Search page hides the side tabs (they report no size): its back arrow (the unnamed button at the top left)
+  // The Search page and a scene's details page hide the side tabs (they report no size): the back arrow (the unnamed button at the top left)
   // returns to the library. Found on the box pass, 17 Dec 2026: a switch from Search failed on "the Library tab".
   static void LeaveSearch(long hwnd) {
     for (int i = 0; i < 2; i++) {
@@ -575,6 +578,10 @@ public static class PocketBard {
   }
   // Music Off and every ambience row off: Pocket Bard keeps its Pause button but has nothing to pause, and a click on
   // it does nothing (box pass, 17 Dec 2026). Only rows on screen are seen, so a lower row left on is missed.
+  // A scene's details page: its title label, then Preview and Play buttons (box pass, 17 Dec 2026).
+  static bool DetailPage(string scene) {
+    return !SceneView() && Key("push button|Preview") != null && Key("push button|Play") != null && Find(n => n.Role == "label" && n.Name == scene && n.W > 0) != null;
+  }
   static bool Silent() {
     if (!On(Key("radio button|Off"))) return false;
     return !PbBridge.Nodes.Any(n => n.Role == "radio button" && (n.Name == "I" || n.Name == "II" || n.Name == "III") && On(n));
