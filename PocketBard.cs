@@ -105,7 +105,7 @@ public static class PocketBard {
     if (SceneView()) {
       now.scene = SceneTitle();
       foreach (var s in States) if (On(Key("radio button|" + s))) now.state = s;
-      if (Key("push button|Pause") != null) now.playing = true; else if (Key("push button|Play") != null) now.playing = false;
+      if (Key("push button|Pause") != null) now.playing = !Silent(); else if (Key("push button|Play") != null) now.playing = false;
       var i = ReadIntensity(); if (i != null) LastIntensity = i;
     } else {
       var bar = NowPlayingBar();
@@ -303,6 +303,7 @@ public static class PocketBard {
     Walk(hwnd);
     if (!string.IsNullOrEmpty(scene) && !(SceneView() && SceneTitle() == scene)) {
       if (SceneView()) Back(hwnd);
+      LeaveSearch(hwnd);
       var lib = Key("page tab|Library");
       if (lib != null && !lib.States.Contains("selected")) Press(lib, "the Library tab", hwnd, () => Tiles().Count > 0);
       var tab = Key("page tab|Scenes");
@@ -331,6 +332,7 @@ public static class PocketBard {
       }
     }
     if (!string.IsNullOrEmpty(state)) {
+      state = new[] { "Off", "Explore", "Combat", "Victory" }.FirstOrDefault(n => string.Equals(n, state.Trim(), StringComparison.OrdinalIgnoreCase)) ?? state;
       if (!SceneView()) {
         var bar = NowPlayingBar();
         if (bar == null) throw new Exception("Nothing is playing in Pocket Bard, so there is no music to set to " + state + ". Send a scene too.");
@@ -560,6 +562,23 @@ public static class PocketBard {
   }
   static void Disarm() { PbBridge.RealClick = null; PbBridge.RealType = null; }
 
+  // The Search page hides the side tabs (they report no size): its back arrow (the unnamed button at the top left)
+  // returns to the library. Found on the box pass, 17 Dec 2026: a switch from Search failed on "the Library tab".
+  static void LeaveSearch(long hwnd) {
+    for (int i = 0; i < 2; i++) {
+      var lib = Key("page tab|Library");
+      if (lib == null || lib.W > 0 || SceneView()) return;
+      var back = Find(n => n.Role == "push button" && n.Name == "" && n.W > 0 && n.Y < 120 && n.X < 120);
+      if (back == null) return;
+      Press(back, "the Search page's back arrow", hwnd, () => { var l = Key("page tab|Library"); return l != null && l.W > 0; });
+    }
+  }
+  // Music Off and every ambience row off: Pocket Bard keeps its Pause button but has nothing to pause, and a click on
+  // it does nothing (box pass, 17 Dec 2026). Only rows on screen are seen, so a lower row left on is missed.
+  static bool Silent() {
+    if (!On(Key("radio button|Off"))) return false;
+    return !PbBridge.Nodes.Any(n => n.Role == "radio button" && (n.Name == "I" || n.Name == "II" || n.Name == "III") && On(n));
+  }
   static void OpenScene(long hwnd) {
     Walk(hwnd);
     if (SceneView()) return;
@@ -576,9 +595,14 @@ public static class PocketBard {
     return null;
   }
 
-  // Intensity 0-100: drag the slider's thumb to the spot, read the value back, and correct up to three times.
+  // Intensity 0-100. Pocket Bard's slider has five stops (0, 25, 50, 75, 100; the dots on the track) and a click on
+  // the track jumps straight to the nearest stop, so Lore rounds to a stop, clicks that spot and reads the value back.
+  // The slider is greyed out (no "enabled" state) while the scene is paused or its music is Off.
+  // Box pass 17 Dec 2026: drags from the thumb ended at 0 every time; clicks at 30%/70% gave 25/75.
+  public static int IntensityStop(int want) { return (int)Math.Round(Math.Max(0, Math.Min(100, want)) / 25.0) * 25; }
   public static PbNow SetIntensity(int want) {
-    want = Math.Max(0, Math.Min(100, want));
+    LastNote = null;
+    int stop = IntensityStop(want);
     long hwnd = Window();
     if (hwnd == 0) throw new Exception("Pocket Bard is not open");
     if (!RealInput) throw new Exception("Pocket Bard's Intensity slider only moves with a real mouse, which Lore uses only on the cloud box");
@@ -587,22 +611,25 @@ public static class PocketBard {
       OpenScene(hwnd);
       var h = new IntPtr(hwnd); double sc = Hands.Scale(h);
       int? have = ReadIntensity();
-      double aim = want;
-      for (int attempt = 1; attempt <= 4; attempt++) {
+      if (have == stop) return Read(hwnd);
+      for (int attempt = 1; attempt <= 3; attempt++) {
         var sl = IntensitySlider();
         if (sl == null || sl.W <= 0) { DumpTree("no Intensity slider"); throw new Exception("Couldn't find Pocket Bard's Intensity slider on the scene page"); }
-        int y = (int)Math.Round((sl.Y + sl.H / 2.0) * sc);
-        int from = (int)Math.Round((sl.X + sl.W * (have ?? 50) / 100.0) * sc);
-        int to = (int)Math.Round((sl.X + sl.W * Math.Max(0, Math.Min(100, aim)) / 100.0) * sc);
+        if (!sl.States.Contains("enabled")) {
+          var st = new[] { "Off", "Explore", "Combat", "Victory" }.FirstOrDefault(n => On(Key("radio button|" + n)));
+          throw new Exception(Key("push button|Play") != null ? "Pocket Bard is paused, and its intensity only moves while it plays" : st == "Off" ? "Pocket Bard's music is Off, so there's no intensity to set. Pick Explore, Combat or Victory first" : "Pocket Bard's Intensity slider is greyed out");
+        }
+        // Aim inside the track: the very ends sit on the slider's rounded caps.
+        double frac = Math.Max(0.01, Math.Min(0.99, stop / 100.0));
+        int x = (int)Math.Round((sl.X + sl.W * frac) * sc), y = (int)Math.Round((sl.Y + sl.H / 2.0) * sc);
         Hands.Place(h, PlaceX, PlaceY, PlaceW, PlaceH);
-        if (have != null) Hands.DragTo(from, y, to, y); else Hands.ClickAt(to, y);
+        Hands.ClickAt(x, y);
         PbBridge.Pump(400); Walk(hwnd);
         have = ReadIntensity();
         if (have != null) LastIntensity = have;
-        if (have != null && Math.Abs(have.Value - want) <= 2) { Log("Intensity: " + have + " (asked " + want + ", " + attempt + " tries)"); return Read(hwnd); }
-        if (have != null) aim += want - have.Value; // the track's ends aren't the box's edges: nudge by what we missed
+        if (have == stop) { Log("Intensity: " + have + " (asked " + want + ", " + attempt + " tries)"); if (stop != want) LastNote = "Pocket Bard's intensity has five stops, so " + want + " became " + stop; return Read(hwnd); }
       }
-      throw new Exception("Pocket Bard's intensity ended at " + (have == null ? "an unreadable value" : have.ToString()) + ", not " + want);
+      throw new Exception("Pocket Bard's intensity ended at " + (have == null ? "an unreadable value" : have.ToString()) + ", not " + stop);
     } finally { Disarm(); }
   }
 
@@ -614,6 +641,8 @@ public static class PocketBard {
     try {
       OpenScene(hwnd);
       string press = play ? "Play" : "Pause", after = play ? "Pause" : "Play";
+      LastNote = null;
+      if (!play && Silent()) { LastNote = "Pocket Bard's music is Off and no ambience is on, so there was nothing to pause"; return Read(hwnd); }
       var b = Key("push button|" + press);
       if (b != null) Press(b, press, hwnd, () => Key("push button|" + after) != null);
       else if (Key("push button|" + after) == null) throw new Exception("Pocket Bard shows no Play or Pause button");
