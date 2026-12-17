@@ -539,6 +539,8 @@ public static class PocketBard {
   public static bool RealInput { get { return Hands.On; } }
   // Where Pocket Bard sits on the box's 1920x1080 screen while Lore drives it (the taskbar stays clear below).
   public const int PlaceX = 0, PlaceY = 0, PlaceW = 1600, PlaceH = 1000;
+  // Logical y where Pocket Bard's header (title, Search, Announcements) ends over a scrolled list.
+  const int HeaderBottom = 80;
   static void Arm(long hwnd) {
     if (!RealInput) { Disarm(); return; }
     var h = new IntPtr(hwnd);
@@ -548,7 +550,16 @@ public static class PocketBard {
     // The bridge reports Java's logical pixels; a point outside Pocket Bard's window falls back to the bridge's action.
     PbBridge.RealClick = i => {
       var n = PbBridge.Nodes[i];
-      int x = (int)Math.Round((n.X + n.W / 2.0) * sc), y = (int)Math.Round((n.Y + n.H / 2.0) * sc);
+      // Click the part of the node nothing covers. The now-playing bar sits over the bottom of the library list, and the
+      // header over its top once it scrolls: a tile half under the bar took the click and opened the playing scene
+      // instead (box pass, 17 Dec 2026, Derelict Station). Too little showing = the bridge's own click action.
+      double top = n.Y, bottom = n.Y + n.H;
+      var bar = NowPlayingBar();
+      bool inBar = bar != null && n.Y >= bar.Y && n.Y + n.H <= bar.Y + bar.H + 1;
+      if (bar != null && bar.W > 0 && !inBar && bar.Index != n.Index && bottom > bar.Y && top < bar.Y) bottom = bar.Y;
+      if (!SceneView() && top < HeaderBottom && bottom > HeaderBottom && n.Role != "page tab") top = HeaderBottom;
+      if (bottom - top < 12) return false;
+      int x = (int)Math.Round((n.X + n.W / 2.0) * sc), y = (int)Math.Round((top + bottom) / 2.0 * sc);
       if (!Hands.Inside(h, x, y)) return false;
       Hands.Place(h, PlaceX, PlaceY, PlaceW, PlaceH);
       Hands.ClickAt(x, y);
