@@ -14,7 +14,8 @@ import { createAudioPlayer, createAudioResource, StreamType, NoSubscriberBehavio
 import { FRAME, mixFrame } from "./speech.mjs";
 
 export { FRAME };
-export const MAX_QUEUE_MS = 200;
+export const MAX_QUEUE_MS = 500;      // room for the sound card's and Discord's clocks to wander before audio is dropped
+export const START_MS = 160;          // a cushion: music starts (and restarts after a stall) only with this much waiting
 export const DUCK = 0.45;
 export const LORE_DUCK = 0.3;         // the music under Lore's own voice (always, whatever "Duck" says)
 const RAMP = 0.12;                    // per 50 ms step: about half a second from full to ducked
@@ -22,13 +23,17 @@ const RAMP = 0.12;                    // per 50 ms step: about half a second fro
 // Slider (0-100) to gain: squared, so the slider feels even (50 = a quarter of the power, about -12 dB).
 export const gainFor = (v) => { const x = Math.max(0, Math.min(100, Number(v) || 0)) / 100; return x * x; };
 
-// A live PCM source: whole 20 ms frames only, and never more than MAX_QUEUE_MS of music waiting.
+// A live PCM source: whole 20 ms frames only, and never more than MAX_QUEUE_MS of music waiting. It waits for START_MS
+// of music before handing any out, so a late chunk from the capture is absorbed instead of heard as a skip. stats()
+// counts what a listener would hear go wrong: frames dropped (too much waiting) and stalls (nothing left to send).
 // Lore's speech (speech.mjs) queues here too and is mixed over the music: speech frames are never dropped, and while
 // there is speech it plays even when no music arrives. gain() is the music's level right now.
 export class LivePcm extends Readable {
-  constructor({ maxMs = MAX_QUEUE_MS, gain = null, onSpoken = null } = {}) {
+  constructor({ maxMs = MAX_QUEUE_MS, startMs = START_MS, gain = null, onSpoken = null, now = Date.now } = {}) {
     super({ highWaterMark: FRAME * 2 });
     this.q = []; this.rest = Buffer.alloc(0); this.max = Math.max(1, Math.round(maxMs / 20)); this.wanted = false; this.dropped = 0;
+    this.start = Math.max(1, Math.min(this.max, Math.round(startMs / 20))); this.primed = false; this.now = now;
+    this.fed = 0; this.sent = 0; this.stalls = 0; this.stallMs = 0; this.stallAt = null;
     this.speech = []; this.gain = gain; this.onSpoken = onSpoken;
   }
   say(frames) { this.speech.push(...frames); if (this.wanted) this.pump(); }
@@ -36,21 +41,39 @@ export class LivePcm extends Readable {
   feed(chunk) {
     let buf = this.rest.length ? Buffer.concat([this.rest, chunk]) : chunk;
     let i = 0;
-    for (; i + FRAME <= buf.length; i += FRAME) this.q.push(Buffer.from(buf.subarray(i, i + FRAME)));
+    for (; i + FRAME <= buf.length; i += FRAME) { this.q.push(Buffer.from(buf.subarray(i, i + FRAME))); this.fed++; }
     this.rest = Buffer.from(buf.subarray(i));
     while (this.q.length > this.max) { this.q.shift(); this.dropped++; }
     if (this.wanted) this.pump();
   }
   _read() { this.wanted = true; this.pump(); }
   pump() {
-    while (this.q.length || this.speech.length) {
-      const m = this.q.length ? this.q.shift() : null;
+    for (;;) {
+      if (!this.primed && this.q.length >= this.start) {
+        this.primed = true;
+        if (this.stallAt != null) { this.stallMs += this.now() - this.stallAt; this.stallAt = null; }
+      }
+      if (this.primed && !this.q.length) {
+        // The player wants music and none is left: a gap a listener hears. Build the cushion again.
+        this.primed = false; this.stalls++; this.stallAt = this.now();
+      }
+      const music = this.primed && this.q.length > 0;
+      if (!music && !this.speech.length) return;
+      const m = music ? this.q.shift() : null;
+      if (m) this.sent++;
       const sp = this.speech.length ? this.speech.shift() : null;
       const g = this.gain ? this.gain() : 1;
       const out = !sp && g === 1 ? m : mixFrame(m, sp, g);
       if (sp && !this.speech.length) this.onSpoken?.();
       if (!this.push(out)) { this.wanted = false; return; }
     }
+  }
+  // What happened since the last call (then starts counting again). Frames are 20 ms.
+  stats() {
+    const st = { fed: this.fed, sent: this.sent, dropped: this.dropped, stalls: this.stalls,
+      stallMs: this.stallMs + (this.stallAt != null ? this.now() - this.stallAt : 0), waitingMs: this.q.length * 20 };
+    this.fed = 0; this.sent = 0; this.dropped = 0; this.stalls = 0; this.stallMs = 0; if (this.stallAt != null) this.stallAt = this.now();
+    return st;
   }
 }
 
@@ -65,6 +88,8 @@ export class Music {
     input?.on("data", (c) => { if (this.capturing && this.src) this.src.feed(c); });
     input?.on("error", () => {});
     this.timer = setInterval(() => this.ramp(), 50); this.timer.unref?.();
+    // Once a minute while music plays: what went out, so a test can prove a minute without skips (ears.log + status).
+    this.minute = null; this.minuteTimer = setInterval(() => this.tally(), 60000); this.minuteTimer.unref?.();
   }
 
   set(m) {
@@ -144,6 +169,14 @@ export class Music {
     }
     this.onChange();
   }
+  tally() {
+    if (!this.capturing || !this.src) { if (this.src) this.src.stats(); return; }
+    const st = this.src.stats();
+    this.minute = { ...st, at: Date.now(), clean: st.dropped === 0 && st.stalls === 0 && st.fed > 0 };
+    this.log(`Music minute: ${(st.fed / 50).toFixed(1)} s captured, ${(st.sent / 50).toFixed(1)} s sent, ${st.dropped} frames dropped, ` +
+      `${st.stalls} stalls (${st.stallMs} ms), ${st.waitingMs} ms waiting${this.minute.clean ? " - clean" : ""}`);
+    this.onChange();
+  }
   later() { setTimeout(() => this.onChange(), 1500).unref?.(); }
 
   // Lore speaks: 20 ms frames from speech.mjs. False when he isn't in a channel.
@@ -208,7 +241,7 @@ export class Music {
       player: this.capturing ? this.lastPlayer : "off",
       speaking: this.speaking(),
       deviceAt: this.deviceAt, chosen: a.chosen ?? null, using: a.using || null, devices: Array.isArray(a.devices) ? a.devices.slice(0, 40).map((d) => String(d).slice(0, 60)) : [],
-      error: a.error || null, dropped: this.src?.dropped || 0,
+      error: a.error || null, dropped: this.src?.dropped || 0, minute: this.minute,
       direct: !!a.direct, listen: a.listen == null ? null : !!a.listen,
       sources: sourcesOf(a.sources),
     };
