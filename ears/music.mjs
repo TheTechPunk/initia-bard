@@ -15,7 +15,9 @@ import { FRAME, mixFrame } from "./speech.mjs";
 
 export { FRAME };
 export const MAX_QUEUE_MS = 500;      // room for the sound card's and Discord's clocks to wander before audio is dropped
-export const START_MS = 160;          // a cushion: music starts (and restarts after a stall) only with this much waiting
+// A cushion before music starts (and after a stall). Off (one frame): the Discord player's encoder pulls frames ahead
+// on its own, so holding frames here made gaps (tested on the cloud box 2026-12-18). Kept for tests and later tuning.
+export const START_MS = 20;
 export const DUCK = 0.45;
 export const LORE_DUCK = 0.3;         // the music under Lore's own voice (always, whatever "Duck" says)
 const RAMP = 0.12;                    // per 50 ms step: about half a second from full to ducked
@@ -89,6 +91,7 @@ export class Music {
     input?.on("error", () => {});
     this.timer = setInterval(() => this.ramp(), 50); this.timer.unref?.();
     // Once a minute while music plays: what went out, so a test can prove a minute without skips (ears.log + status).
+    this.missed = 0; this.blips = 0;
     this.minute = null; this.minuteTimer = setInterval(() => this.tally(), 60000); this.minuteTimer.unref?.();
   }
 
@@ -146,6 +149,9 @@ export class Music {
       this.src = new LivePcm({ gain: () => this.gain, onSpoken: () => this.spoken() });
       // The music's level is set in the mix (LivePcm), so Lore's voice keeps its own level.
       this.resource = createAudioResource(this.src, { inputType: StreamType.Raw });
+      // Every 20 ms the player asks for a packet; none while music plays = 20 ms of silence sent: a skip people hear.
+      const res = this.resource, read = res.read.bind(res);
+      res.read = () => { const p = read(); if (!p && this.capturing) this.missed++; return p; };
       this.gain = 0; // fade in
       this.player.play(this.resource);
     }
@@ -171,10 +177,10 @@ export class Music {
   }
   tally() {
     if (!this.capturing || !this.src) { if (this.src) this.src.stats(); return; }
-    const st = this.src.stats();
-    this.minute = { ...st, at: Date.now(), clean: st.dropped === 0 && st.stalls === 0 && st.fed > 0 };
-    this.log(`Music minute: ${(st.fed / 50).toFixed(1)} s captured, ${(st.sent / 50).toFixed(1)} s sent, ${st.dropped} frames dropped, ` +
-      `${st.stalls} stalls (${st.stallMs} ms), ${st.waitingMs} ms waiting${this.minute.clean ? " - clean" : ""}`);
+    const st = { ...this.src.stats(), missed: this.missed, blips: this.blips }; this.missed = 0; this.blips = 0;
+    this.minute = { ...st, at: Date.now(), clean: st.dropped === 0 && st.missed === 0 && st.blips === 0 && st.fed > 0 };
+    this.log(`Music minute: ${(st.fed / 50).toFixed(1)} s captured, ${(st.sent / 50).toFixed(1)} s sent, ${st.missed} silent frames sent, ` +
+      `${st.dropped} frames dropped, ${st.blips} voice reconnects, ${st.waitingMs} ms waiting${this.minute.clean ? " - clean" : ""}`);
     this.onChange();
   }
   later() { setTimeout(() => this.onChange(), 1500).unref?.(); }

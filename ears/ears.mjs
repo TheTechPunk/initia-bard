@@ -506,6 +506,7 @@ function join_(m) {
     // Subscribing the music player sets the state again (ready -> ready): only real changes count, or attach() loops.
     if (a.status === b.status) return;
     log(`Voice: ${a.status} -> ${b.status}`);
+    if (a.status === VoiceConnectionStatus.Ready) music.blips++; // the channel heard nothing until it's ready again
     if (b.status === VoiceConnectionStatus.Ready) music.attach(conn); else if (b.status === VoiceConnectionStatus.Destroyed) music.detach();
     report();
     if (b.status === VoiceConnectionStatus.Disconnected && S.want) setTimeout(() => { if (S.conn === conn && conn.state.status === VoiceConnectionStatus.Disconnected) { log("Rejoining"); try { conn.rejoin(); } catch (e) { log("Rejoin failed:", e.message); } } }, 2000);
