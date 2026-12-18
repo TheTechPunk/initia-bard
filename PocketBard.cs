@@ -190,6 +190,10 @@ public static class PocketBard {
     Walk(hwnd);
     if (Tiles().Count > 0) return;
     if (SceneView()) try { Back(hwnd); } catch { }
+    // A failed search leaves the Search page up, where the side tabs report no size and pressing them does nothing:
+    // its back arrow returns to the library (box, bridge only, 18 Dec 2026: 'Derelict Station' failed exactly like CARDINAL).
+    try { LeaveSearch(hwnd); } catch { }
+    if (Tiles().Count > 0) return;
     var disc = Key("page tab|Discover");
     if (disc != null) try { Press(disc, "the Discover tab", hwnd, () => { var d = Key("page tab|Discover"); return d != null && d.States.Contains("selected"); }); } catch { }
     var lib = Key("page tab|Library");
@@ -603,7 +607,10 @@ public static class PocketBard {
     for (int i = 0; i < 2; i++) {
       var lib = Key("page tab|Library");
       if (lib == null || lib.W > 0 || SceneView()) return;
-      var back = Find(n => n.Role == "push button" && (n.Name == "" || n.Name == "Close") && n.W > 0 && n.Y < 120 && n.X < 120);
+      // Measured from Pocket Bard's window, not the screen: the Director's window can sit anywhere.
+      var frame = PbBridge.Nodes.FirstOrDefault(n => n.Role == "frame");
+      int fx = frame != null && frame.W > 0 ? frame.X : 0, fy = frame != null && frame.W > 0 ? frame.Y : 0;
+      var back = Find(n => n.Role == "push button" && (n.Name == "" || n.Name == "Close") && n.W > 0 && n.Y - fy < 120 && n.X - fx < 120);
       if (back == null) return;
       Press(back, "the Search page's back arrow", hwnd, () => { var l = Key("page tab|Library"); return l != null && l.W > 0; });
     }
