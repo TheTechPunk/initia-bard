@@ -346,7 +346,12 @@ partial class BardApp : ApplicationContext {
       // intensity (0-100) and pause (true = pause, false = play): the cloud box's real-input controls (PocketBard.cs).
       int? inten = null; int iv; if (cue.ContainsKey("intensity") && cue["intensity"] != null && int.TryParse(Convert.ToString(cue["intensity"]), out iv)) inten = iv;
       bool? pause = cue.ContainsKey("pause") && cue["pause"] is bool ? (bool?)(bool)cue["pause"] : null;
-      if (scene != null || state != null || variation != null || amb != null || (inten == null && pause == null)) now = PocketBard.Switch(scene, state, variation, amb);
+      // mix: { "Master": 80, "Music": 90, "Ambience": 60, "One-shots": 90 } -> Pocket Bard's own Audio Settings sliders.
+      Dictionary<string, int> mix = null;
+      var md = cue.ContainsKey("mix") ? cue["mix"] as Dictionary<string, object> : null;
+      if (md != null) { mix = new Dictionary<string, int>(); foreach (var kv in md) { int lv; if (int.TryParse(Convert.ToString(kv.Value), out lv)) mix[kv.Key] = lv; } }
+      if (scene != null || state != null || variation != null || amb != null || (inten == null && pause == null && mix == null)) now = PocketBard.Switch(scene, state, variation, amb);
+      if (mix != null) { now = PocketBard.SetMix(mix); done["mix"] = PocketBard.LastMix; }
       if (inten != null) now = PocketBard.SetIntensity(inten.Value);
       if (pause != null) now = PocketBard.SetPlaying(!pause.Value);
       lastRead = DateTime.Now;

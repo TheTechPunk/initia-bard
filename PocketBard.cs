@@ -650,6 +650,86 @@ public static class PocketBard {
     return null;
   }
 
+  // Pocket Bard's own mixer (gear > Audio Settings): Master, Music, Ambience, One-shots, each 0-100 (JAB value
+  // 0.0-100.0). Box pass 18 Dec 2026: drags did nothing, a click on the track jumps there (63% gave 61), arrow keys
+  // didn't move it after a click. So Lore clicks, reads the value back and corrects the aim up to three times.
+  public static readonly string[] MixNames = { "Master", "Music", "Ambience", "One-shots" };
+  public static Dictionary<string, int> LastMix;
+  static List<PbNode> MixSliders() {
+    var all = PbBridge.Nodes; var found = new List<PbNode>();
+    foreach (var name in MixNames) {
+      PbNode hit = null;
+      for (int i = 0; i < all.Count && hit == null; i++) {
+        if (all[i].Role != "label" || !(all[i].Name ?? "").StartsWith(name, StringComparison.OrdinalIgnoreCase)) continue;
+        for (int j = i + 1; j < all.Count && j <= i + 4; j++) if (all[j].Role == "slider") { hit = all[j]; break; }
+      }
+      found.Add(hit);
+    }
+    if (found.All(n => n == null)) {
+      // No labels: the four sliders of the dialog, top to bottom (the scene's Intensity slider is wider).
+      var sl = all.Where(n => n.Role == "slider" && IntensitySlider() != n).OrderBy(n => n.Y).ToList();
+      if (sl.Count >= 4) return sl.Take(4).ToList();
+    }
+    return found;
+  }
+  static double? ValueOf(PbNode n) {
+    double v;
+    if (n != null && double.TryParse((n.Value ?? "").Replace(",", "."), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v)) return Math.Max(0, Math.Min(100, v));
+    return null;
+  }
+  public static Dictionary<string, int> ReadMixNow() {
+    var sl = MixSliders(); var r = new Dictionary<string, int>();
+    for (int i = 0; i < MixNames.Length; i++) { var v = ValueOf(i < sl.Count ? sl[i] : null); if (v != null) r[MixNames[i]] = (int)Math.Round(v.Value); }
+    return r;
+  }
+  // want: name -> 0-100 (names as MixNames, any case); null values are left alone. Empty = just read them.
+  public static PbNow SetMix(Dictionary<string, int> want) {
+    LastNote = null;
+    long hwnd = Window();
+    if (hwnd == 0) throw new Exception("Pocket Bard is not open");
+    if (!RealInput) throw new Exception("Pocket Bard's volume sliders only move with a real mouse, which Lore uses only on the cloud box");
+    Arm(hwnd);
+    var h = new IntPtr(hwnd);
+    try {
+      Hands.Place(h, PlaceX, PlaceY, PlaceW, PlaceH); PbBridge.Pump(200);
+      Walk(hwnd);
+      if (MixSliders().Count(n => n != null) < 4) Press(Key("push button|Settings"), "the Settings (gear) button", hwnd, () => MixSliders().Count(n => n != null) >= 4);
+      double sc = Hands.Scale(h);
+      var misses = new List<string>();
+      for (int i = 0; i < MixNames.Length; i++) {
+        var name = MixNames[i];
+        var k = want.Keys.FirstOrDefault(x => string.Equals(x, name, StringComparison.OrdinalIgnoreCase) || string.Equals(x.Replace("-", ""), name.Replace("-", ""), StringComparison.OrdinalIgnoreCase));
+        if (k == null) continue;
+        int goal = Math.Max(0, Math.Min(100, want[k]));
+        double aim = goal;
+        for (int attempt = 1; attempt <= 3; attempt++) {
+          var sl = MixSliders()[i];
+          if (sl == null || sl.W <= 0) { DumpTree("no " + name + " slider"); throw new Exception("Couldn't find Pocket Bard's " + name + " Volume slider"); }
+          var have = ValueOf(sl);
+          if (have != null && Math.Abs(have.Value - goal) <= 2) break;
+          double frac = Math.Max(0.0, Math.Min(1.0, aim / 100.0));
+          int x = (int)Math.Round((sl.X + 2 + (sl.W - 4) * frac) * sc), y = (int)Math.Round((sl.Y + sl.H / 2.0) * sc);
+          Hands.ClickAt(x, y);
+          PbBridge.Pump(300); Walk(hwnd);
+          var got = ValueOf(MixSliders()[i]);
+          if (got == null) break;
+          if (Math.Abs(got.Value - goal) <= 2) break;
+          aim = Math.Max(0, Math.Min(100, aim + (goal - got.Value)));
+          if (attempt == 3) misses.Add(name + " ended at " + Math.Round(got.Value));
+        }
+      }
+      LastMix = ReadMixNow();
+      Log("Mix: " + string.Join(", ", LastMix.Select(kv => kv.Key + " " + kv.Value)));
+      if (misses.Count > 0) LastNote = string.Join("; ", misses);
+      // Close the dialog: its Close button, else Escape.
+      var close = Key("push button|Close");
+      if (close != null) { try { Press(close, "Close", hwnd, () => MixSliders().Count(n => n != null) < 4); } catch { Hands.PressKeys("esc"); } }
+      else Hands.PressKeys("esc");
+      PbBridge.Pump(200);
+      return Read(hwnd);
+    } finally { Disarm(); }
+  }
+
   // Intensity 0-100. Pocket Bard's slider has five stops (0, 25, 50, 75, 100; the dots on the track) and a click on
   // the track jumps straight to the nearest stop, so Lore rounds to a stop, clicks that spot and reads the value back.
   // The slider is greyed out (no "enabled" state) while the scene is paused or its music is Off.
@@ -739,6 +819,11 @@ public static class PocketBard {
       }
       case "intensity": { int v; if (!int.TryParse(S("value"), out v)) throw new Exception("intensity needs value 0-100"); now = SetIntensity(v); break; }
       case "pause": now = SetPlaying(false); break;
+      case "mix": {
+        var w = new Dictionary<string, int>();
+        foreach (var n in MixNames) { int v; var raw = S(n.ToLowerInvariant()) ?? S(n.ToLowerInvariant().Replace("-", "")); if (raw != null && int.TryParse(raw, out v)) w[n] = v; }
+        now = SetMix(w); break;
+      }
       case "play": now = SetPlaying(true); break;
       case "back": if (hwnd == 0) throw new Exception("Pocket Bard is not open"); Arm(hwnd); try { Walk(hwnd); Back(hwnd); } finally { Disarm(); } now = Read(hwnd); break;
       default: throw new Exception("pb action must be read, place, switch, intensity, pause, play or back");
