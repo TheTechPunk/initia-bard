@@ -346,12 +346,16 @@ public static class PocketBard {
         if (bar == null) throw new Exception("Nothing is playing in Pocket Bard, so there is no music to set to " + state + ". Send a scene too.");
         Press(bar, "the now-playing bar", hwnd, SceneView);
       }
+      // Pocket Bard can queue a mood until the music reaches a good beat: the button is renamed "Victory cue queued"
+      // and only selected later. That is the click working (box, bridge only, 18 Dec 2026: Enemy Base / Victory).
+      string st = state;
+      Func<PbNode> mood = () => Key("radio button|" + st) ?? Find(n => n.Role == "radio button" && n.Name != null && n.Name.StartsWith(st + " ", StringComparison.OrdinalIgnoreCase) && n.W > 0);
+      Func<bool> moodSet = () => { var m = mood(); return m != null && (On(m) || m.Name != st); };
       // A paused scene greys its mood buttons out and a real click on one does nothing (box pass, 17 Dec 2026): play first.
-      if (!On(Key("radio button|" + state)) && Key("push button|Play") != null) Press(Key("push button|Play"), "Play", hwnd, () => Key("push button|Pause") != null);
-      // Right after a scene change a mood click can land while Pocket Bard is still settling and be dropped (box,
-      // bridge only, 18 Dec 2026: Enemy Base / Victory, 2 of 21): re-find the button and press it again.
-      for (int attempt = 1; !On(Key("radio button|" + state)); attempt++) {
-        try { Press(Key("radio button|" + state), "the " + state + " button", hwnd, () => On(Key("radio button|" + state))); }
+      if (!moodSet() && Key("push button|Play") != null) Press(Key("push button|Play"), "Play", hwnd, () => Key("push button|Pause") != null);
+      // Right after a scene change a mood click can land while Pocket Bard is still settling and be dropped: press again.
+      for (int attempt = 1; !moodSet(); attempt++) {
+        try { Press(mood(), "the " + state + " button", hwnd, moodSet); }
         catch { if (attempt >= 3) throw; PbBridge.Pump(500 * attempt); Walk(hwnd); }
       }
     }
