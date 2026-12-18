@@ -348,7 +348,12 @@ public static class PocketBard {
       }
       // A paused scene greys its mood buttons out and a real click on one does nothing (box pass, 17 Dec 2026): play first.
       if (!On(Key("radio button|" + state)) && Key("push button|Play") != null) Press(Key("push button|Play"), "Play", hwnd, () => Key("push button|Pause") != null);
-      if (!On(Key("radio button|" + state))) Press(Key("radio button|" + state), "the " + state + " button", hwnd, () => On(Key("radio button|" + state)));
+      // Right after a scene change a mood click can land while Pocket Bard is still settling and be dropped (box,
+      // bridge only, 18 Dec 2026: Enemy Base / Victory, 2 of 21): re-find the button and press it again.
+      for (int attempt = 1; !On(Key("radio button|" + state)); attempt++) {
+        try { Press(Key("radio button|" + state), "the " + state + " button", hwnd, () => On(Key("radio button|" + state))); }
+        catch { if (attempt >= 3) throw; PbBridge.Pump(500 * attempt); Walk(hwnd); }
+      }
     }
     if (!string.IsNullOrEmpty(variation) || ambience != null) LastNote = SetSound(hwnd, variation, ambience);
     else if (!string.IsNullOrEmpty(scene) || !string.IsNullOrEmpty(state)) {
