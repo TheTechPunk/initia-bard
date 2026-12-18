@@ -537,7 +537,10 @@ public static class PocketBard {
   }
 
   /* ---------------- real input (the cloud box) ---------------- */
-  public static bool RealInput { get { return Hands.On; } }
+  public static bool RealInput { get { return Hands.On && !BridgeOnly; } }
+  // Hands op "pb" with bridge:true: run one action with no real input, exactly as on the Director's PCs, so the box can
+  // test that path too (Pocket Bard fix before the 18 Dec game).
+  public static bool BridgeOnly;
   // Where Pocket Bard sits on the box's 1920x1080 screen while Lore drives it (the taskbar stays clear below).
   public const int PlaceX = 0, PlaceY = 0, PlaceW = 1600, PlaceH = 1000;
   // Real clicks only: a tile mostly under the header (top) or the now-playing bar (bottom) gets a wheel step toward the
@@ -703,6 +706,10 @@ public static class PocketBard {
   public static Dictionary<string, object> Job(Dictionary<string, object> a) {
     Func<string, string> S = k => a != null && a.ContainsKey(k) && a[k] != null ? Convert.ToString(a[k], System.Globalization.CultureInfo.InvariantCulture) : null;
     string action = (S("action") ?? "read").ToLowerInvariant();
+    BridgeOnly = a != null && a.ContainsKey("bridge") && a["bridge"] is bool && (bool)a["bridge"];
+    try { return JobCore(action, a, S); } finally { BridgeOnly = false; }
+  }
+  static Dictionary<string, object> JobCore(string action, Dictionary<string, object> a, Func<string, string> S) {
     long hwnd = Window();
     PbNow now;
     switch (action) {
