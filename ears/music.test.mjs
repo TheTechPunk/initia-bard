@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { LivePcm, FRAME, gainFor, Music } from "./music.mjs";
 
 test("LivePcm hands out whole 20 ms frames, whatever size the pipe delivers", async () => {
-  const s = new LivePcm({ maxMs: 1000 });
+  const s = new LivePcm({ maxMs: 1000, startMs: 20 });
   s.feed(Buffer.alloc(FRAME + 100, 1));
   s.feed(Buffer.alloc(FRAME - 100, 2));
   const got = [];
@@ -19,6 +19,35 @@ test("LivePcm drops the oldest audio past the limit, so delay never builds up", 
   assert.equal(s.q.length, 5);
   assert.equal(s.dropped, 7);
   assert.equal(s.q[0][0], 7); // the newest five survive
+  s.destroy();
+});
+
+test("LivePcm keeps a cushion: no music until START_MS waits, and a stall is counted and rebuilt", () => {
+  let t = 0;
+  const s = new LivePcm({ maxMs: 500, startMs: 100, now: () => t }); // 5 frames cushion
+  const out = [];
+  s.push = (c) => { out.push(c); return true; };
+  s.wanted = true;
+  for (let i = 0; i < 4; i++) s.feed(Buffer.alloc(FRAME, i));
+  assert.equal(out.length, 0, "four frames is not enough to start");
+  s.feed(Buffer.alloc(FRAME, 4));
+  assert.equal(out.length, 5, "the fifth starts it, all five go");
+  assert.equal(s.stalls, 1, "then the queue ran dry: one stall");
+  t = 300;
+  for (let i = 0; i < 5; i++) s.feed(Buffer.alloc(FRAME, 9));
+  const st = s.stats();
+  assert.equal(st.fed, 10); assert.equal(st.sent, 10); assert.equal(st.dropped, 0); assert.equal(st.stalls, 2); assert.equal(st.stallMs, 300);
+  s.destroy();
+});
+
+test("LivePcm with a steady cushion never stalls", () => {
+  const s = new LivePcm({ maxMs: 500, startMs: 100 });
+  for (let i = 0; i < 6; i++) s.feed(Buffer.alloc(FRAME, i)); // not wanted yet: all wait
+  const out = []; s.push = (c) => { out.push(c); return out.length % 1 === 0 && false; };
+  // the player takes one frame per read; the capture brings one per read
+  for (let n = 0; n < 50; n++) { s._read(); s.feed(Buffer.alloc(FRAME, 1)); }
+  const st = s.stats();
+  assert.equal(st.stalls, 0); assert.equal(st.dropped, 0); assert.equal(st.sent, 50);
   s.destroy();
 });
 
