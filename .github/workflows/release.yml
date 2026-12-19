@@ -182,7 +182,7 @@ jobs:
           tar xjf kws.tar.bz2 && rm kws.tar.bz2
           mkdir -p kws-model && cp $K/*.int8.onnx $K/tokens.txt kws-model/
           rm -rf "$K"
-          node --test ogg.test.mjs music.test.mjs speech.test.mjs localear.test.mjs deck.test.mjs mic.test.mjs
+          node --test ogg.test.mjs music.test.mjs speech.test.mjs localear.test.mjs asyncrec.test.mjs deck.test.mjs mic.test.mjs
           rm -rf model/test_wavs
           cp "$(command -v node)" node.exe
           # sherpa-onnx's onnxruntime.dll next to node.exe: Windows 11 ships an older onnxruntime.dll (1.17) in
@@ -190,7 +190,7 @@ jobs:
           # so without this the ears crash at start ("requested API version [28] is not available ... 1.17.1").
           cp node_modules/sherpa-onnx-win-x64/*.dll .
           test -f onnxrt_lore.dll && test -f sherpa-onnx-c-api.dll
-          rm -f ogg.test.mjs music.test.mjs speech.test.mjs localear.test.mjs deck.test.mjs mic.test.mjs
+          rm -f ogg.test.mjs music.test.mjs speech.test.mjs localear.test.mjs asyncrec.test.mjs deck.test.mjs mic.test.mjs
           cd ..
           powershell -NoProfile -Command "Compress-Archive -Path ears\* -DestinationPath LoreEars.zip -Force"
       - name: Version info
