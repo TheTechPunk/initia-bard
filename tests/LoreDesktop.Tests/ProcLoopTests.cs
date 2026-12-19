@@ -46,7 +46,7 @@ namespace LoreDesktop.Tests {
     public void Two_sources_mix_into_one_frame() {
       var pb = new LoopSource("pb", "Pocket Bard", "Pocket Bard", "t-pb.json");
       var sp = new LoopSource("spotify", "Spotify", "Spotify", "t-sp.json");
-      int prime = Audio.Rate / 25 * Audio.Channels;
+      int prime = Audio.Rate / 10 * Audio.Channels;
       pb.Push(Fill(prime, 0.25f), prime);
       sp.Push(Fill(prime, 0.5f), prime);
       var frame = new float[ProcLoop.FrameSamples];
@@ -58,14 +58,14 @@ namespace LoreDesktop.Tests {
     }
 
     [Fact]
-    public void A_source_waits_for_40ms_before_playing_and_caps_its_backlog() {
+    public void A_source_waits_for_100ms_before_playing_and_caps_its_backlog() {
       var s = new LoopSource("spotify", "Spotify", "Spotify", "t-sp.json");
       var frame = new float[ProcLoop.FrameSamples];
       s.Push(Fill(ProcLoop.FrameSamples, 1f), ProcLoop.FrameSamples); // 20 ms: not primed yet
       s.PullInto(frame);
       Assert.Equal(0f, frame[0]);
-      s.Push(Fill(ProcLoop.FrameSamples * 30, 1f), ProcLoop.FrameSamples * 30); // 600 ms at once (a stall)
-      Assert.Equal(Audio.Rate / 5 * Audio.Channels, s.Buffered); // only the newest 200 ms kept
+      s.Push(Fill(ProcLoop.FrameSamples * 50, 1f), ProcLoop.FrameSamples * 50); // 1 s at once (a stall)
+      Assert.Equal(Audio.Rate * 3 / 5 * Audio.Channels, s.Buffered); // only the newest 600 ms kept
       s.PullInto(frame);
       Assert.Equal(1f, frame[0]);
       s.Reset(); Assert.Equal(0, s.Buffered);
