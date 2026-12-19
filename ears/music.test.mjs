@@ -164,3 +164,17 @@ test("sources: Initia's per-app switches (Pocket Bard, Spotify) go to Lore Deskt
   assert.equal(s.sources.spotify.capture, false); assert.equal(s.sources.pb.listen, true);
   clearInterval(m.timer);
 });
+
+test("Cushion: holds 3 packets before playing, rides out a late chunk, and re-primes after running dry", async () => {
+  const { Cushion } = await import("./music.mjs");
+  const src = []; const c = new Cushion(() => src.shift() || null);
+  src.push("a"); assert.equal(c.read(), null);
+  src.push("b"); assert.equal(c.read(), null);
+  src.push("c"); assert.equal(c.read(), "a");
+  assert.equal(c.read(), "b");          // the capture was late: nothing new, the cushion covers it
+  src.push("d", "e");
+  assert.equal(c.read(), "c"); assert.equal(c.read(), "d"); assert.equal(c.read(), "e");
+  assert.equal(c.read(), null);         // dry: prime again
+  src.push("f"); assert.equal(c.read(), null);
+  assert.equal(c.read(), null); assert.equal(c.read(), null); assert.equal(c.read(), "f"); // a lone packet plays after 3 quiet reads
+});
