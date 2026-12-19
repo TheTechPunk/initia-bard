@@ -61,7 +61,7 @@ public static class ProcLoop {
     try {
       var frame = new float[FrameSamples];
       var outBuf = new byte[Audio.FrameBytes];
-      var clock = Stopwatch.StartNew(); long sent = 0, nextReport = 0;
+      var clock = Stopwatch.StartNew(); long sent = 0, nextReport = 0, nextMinute = 60000;
       while (keepGoing()) {
         long due = clock.ElapsedMilliseconds / 20;
         if (due - sent > 50) sent = due - 1; // fell far behind (the PC slept): no burst of old frames. A late wake-up
@@ -74,6 +74,13 @@ public static class ProcLoop {
           sent++;
         }
         if (clock.ElapsedMilliseconds >= nextReport) { nextReport = clock.ElapsedMilliseconds + 500; report(); }
+        // Once a minute: gaps that came from the apps themselves (they delivered late), beside the ears' own count.
+        if (clock.ElapsedMilliseconds >= nextMinute) {
+          nextMinute = clock.ElapsedMilliseconds + 60000;
+          var gaps = new List<string>();
+          foreach (var s in Sources) { int n = s.TakeShort(); if (n > 0) gaps.Add(s.Label + " " + n * 20 + " ms"); }
+          BardApp.Log("Lore's music minute: " + (gaps.Count == 0 ? "the apps delivered every frame" : "gaps from " + string.Join(", ", gaps)) + ".");
+        }
         Thread.Sleep(4);
       }
     } finally {
@@ -493,11 +500,15 @@ public sealed class LoopSource {
   int head, count; bool primed;
   readonly object rg = new object();
 
-  public void Reset() { lock (rg) { head = 0; count = 0; primed = false; } }
+  bool wasPlaying; int lastPush;
+  // A gap only counts while the app is playing (it delivered in the last 2 s): a paused app isn't skipping.
+  bool Live { get { return wasPlaying && unchecked(Environment.TickCount - lastPush) < 2000; } }
+  public void Reset() { lock (rg) { head = 0; count = 0; primed = false; wasPlaying = false; shortFrames = 0; } }
   public int Buffered { get { lock (rg) return count; } }
 
   public void Push(float[] s, int n) {
     lock (rg) {
+      lastPush = Environment.TickCount;
       for (int i = 0; i < n; i++) { ring[(head + count) % Cap] = s[i]; if (count < Cap) count++; else head = (head + 1) % Cap; }
       if (count > Keep) { int drop = count - Keep; drop -= drop % Audio.Channels; head = (head + drop) % Cap; count -= drop; }
       if (!primed && count >= Prime) primed = true;
@@ -505,12 +516,17 @@ public sealed class LoopSource {
   }
 
   // Adds up to acc.Length samples into acc (the mix). Short of a frame: plays what's there and waits to prime again.
+  // Frames the mixer asked for and this app hadn't delivered (heard as a gap), since the last TakeShort().
+  int shortFrames;
+  public int TakeShort() { lock (rg) { int n = shortFrames; shortFrames = 0; return n; } }
   public void PullInto(float[] acc) {
     lock (rg) {
-      if (!primed) return;
+      if (!primed) { if (Live) shortFrames++; return; }
       int n = Math.Min(acc.Length, count);
       for (int i = 0; i < n; i++) acc[i] += ring[(head + i) % Cap];
       head = (head + n) % Cap; count -= n;
+      wasPlaying = true;
+      if (n < acc.Length && Live) shortFrames++;
       if (count == 0 && n < acc.Length) primed = false;
     }
   }
