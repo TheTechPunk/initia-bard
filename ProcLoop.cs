@@ -53,16 +53,19 @@ public static class ProcLoop {
     foreach (var s in Sources) {
       var src = s;
       src.Reset();
-      var t = new Thread(() => Feed(src, keepGoing)) { IsBackground = true, Name = "Lore music: " + src.Label, Priority = ThreadPriority.AboveNormal };
+      var t = new Thread(() => Feed(src, keepGoing)) { IsBackground = true, Name = "Lore music: " + src.Label, Priority = ThreadPriority.Highest };
       threads.Add(t); t.Start();
     }
+    // The mixer keeps time for the whole stream: it must not wait behind the speech model or the apps it records.
+    try { Thread.CurrentThread.Priority = ThreadPriority.Highest; } catch { }
     try {
       var frame = new float[FrameSamples];
       var outBuf = new byte[Audio.FrameBytes];
       var clock = Stopwatch.StartNew(); long sent = 0, nextReport = 0;
       while (keepGoing()) {
         long due = clock.ElapsedMilliseconds / 20;
-        if (due - sent > 10) sent = due - 1; // fell far behind (the PC slept): no burst of old frames
+        if (due - sent > 50) sent = due - 1; // fell far behind (the PC slept): no burst of old frames. A late wake-up
+                                             // under a second still sends every frame (the ears hold up to a second).
         while (sent < due && keepGoing()) {
           Array.Clear(frame, 0, frame.Length);
           foreach (var s in Sources) s.PullInto(frame);
@@ -483,8 +486,9 @@ public sealed class LoopSource {
 
   // ---- buffer: the capture pushes, the mixer pulls 20 ms at a time ----
   const int Cap = Audio.Rate * Audio.Channels;                 // 1 s of room
-  const int Keep = Audio.Rate / 5 * Audio.Channels;            // more than 200 ms waiting: drop the oldest
-  const int Prime = Audio.Rate / 25 * Audio.Channels;          // start (again) with 40 ms in hand, so small jitters don't click
+  // Cloud box, live game 2026-12-18: with 200 ms the mixer's late wake-ups on a busy VM threw audio away (skips).
+  const int Keep = Audio.Rate * 3 / 5 * Audio.Channels;        // more than 600 ms waiting: drop the oldest
+  const int Prime = Audio.Rate / 10 * Audio.Channels;          // start (again) with 100 ms in hand, so jitters don't click
   readonly float[] ring = new float[Cap];
   int head, count; bool primed;
   readonly object rg = new object();

@@ -15,7 +15,7 @@ import { createAudioPlayer, createAudioResource, StreamType, NoSubscriberBehavio
 import { FRAME, mixFrame } from "./speech.mjs";
 
 export { FRAME };
-export const MAX_QUEUE_MS = 500;      // room for the sound card's and Discord's clocks to wander before audio is dropped
+export const MAX_QUEUE_MS = 1000;      // room for the sound card's and Discord's clocks to wander before audio is dropped
 // A cushion before music starts (and after a stall). Off (one frame): the Discord player's encoder pulls frames ahead
 // on its own, so holding frames here made gaps (tested on the cloud box 2026-12-18). Kept for tests and later tuning.
 export const START_MS = 20;
