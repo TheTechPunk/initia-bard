@@ -15,7 +15,7 @@
 //      on the same player, over the music (which dips while he talks). { t: "hush" } stops him mid-sentence.
 import { joinVoiceChannel, EndBehaviorType, VoiceConnectionStatus } from "@discordjs/voice";
 import WebSocket from "ws";
-import { mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync, appendFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync, appendFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { oggOpus, packetSamples } from "./ogg.mjs";
 import { Music } from "./music.mjs";
@@ -134,6 +134,7 @@ function earHooks(holder, where) {
 }
 // The ear that hears the Director right now: the local mic's when it's on and flowing, else the Discord track's.
 function directorEar() { return MIC.active ? MIC.ear : discordEar(); }
+const noLocalEar = () => { try { return existsSync(join(DIR, "no-local-ear")); } catch { return false; } };
 function discordEar() {
   if (!EAR) return null;
   if (!EAR.ear) {
@@ -544,7 +545,9 @@ function listen(conn, userId) {
   const isDirector = !!S.director && String(userId) === String(S.director);
   // The local mic is hearing the Director (mic.mjs): their Discord track isn't recorded twice.
   if (isDirector && MIC.active) return;
-  const ear = isDirector ? discordEar() : null;
+  // ears-data/no-local-ear (the cloud box, 2026-12-18): no on-the-spot speech model for the Director's Discord track.
+  // On a box without spare CPU it stalled the music each time they spoke; "Hey Lore" then goes the cloud way.
+  const ear = isDirector && !noLocalEar() ? discordEar() : null;
   // The Director's clip ends on our own clock: after a second of quiet as usual, but while a bare "Hey Lore" waits for
   // its order (the ready beep played), it stays open, so wake and order reach Initia as one line.
   const stream = conn.receiver.subscribe(userId, { end: ear ? { behavior: EndBehaviorType.Manual } : { behavior: EndBehaviorType.AfterSilence, duration: SILENCE_MS } });
