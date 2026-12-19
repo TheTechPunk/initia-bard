@@ -80,6 +80,27 @@ export class LivePcm extends Readable {
   }
 }
 
+// A small cushion of finished packets between the encoder and the Discord player. The player takes exactly one packet
+// every 20 ms; the music arrives live from the capture, so when a chunk comes a little late the encoder has nothing
+// ready and the player sends 20 ms of silence: the "occasional brief skip" (live game 2026-12-18, 1-4 a minute on the
+// cloud box). Holding PRIME packets (60 ms) before playing, and again after running dry, absorbs that. A short burst
+// that never fills the cushion (a one-word line from Lore) still plays after PRIME quiet reads.
+export class Cushion {
+  constructor(src, { prime = 3, max = 25 } = {}) { Object.assign(this, { src, prime, max }); this.q = []; this.primed = false; this.idle = 0; this.dropped = 0; }
+  read() {
+    let got = 0;
+    for (;;) { const p = this.src(); if (!p) break; this.q.push(p); got++; }
+    while (this.q.length > this.max) { this.q.shift(); this.dropped++; }
+    if (!this.primed) {
+      this.idle = got ? 0 : this.idle + 1;
+      if (this.q.length >= this.prime || (this.q.length && this.idle >= this.prime)) this.primed = true;
+      else return null;
+    }
+    if (!this.q.length) { this.primed = false; this.idle = 0; return null; }
+    return this.q.shift();
+  }
+}
+
 export class Music {
   constructor({ log = () => {}, bard = () => {}, input = null, stateFile = null, onChange = () => {}, toInitia = () => false } = {}) {
     Object.assign(this, { log, bard, stateFile, onChange, toInitia });
@@ -151,8 +172,8 @@ export class Music {
       // The music's level is set in the mix (LivePcm), so Lore's voice keeps its own level.
       this.resource = createAudioResource(this.src, { inputType: StreamType.Raw });
       // Every 20 ms the player asks for a packet; none while music plays = 20 ms of silence sent: a skip people hear.
-      const res = this.resource, read = res.read.bind(res);
-      res.read = () => { const p = read(); if (!p && this.capturing) this.missed++; return p; };
+      const res = this.resource, cushion = new Cushion(res.read.bind(res));
+      res.read = () => { const p = cushion.read(); if (!p && this.capturing) this.missed++; return p; };
       this.gain = 0; // fade in
       this.player.play(this.resource);
     }
