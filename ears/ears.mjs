@@ -21,6 +21,7 @@ import { oggOpus, packetSamples } from "./ogg.mjs";
 import { Music } from "./music.mjs";
 import { parseWav, toFrames, readyBeep, WavStream } from "./speech.mjs";
 import { LocalEar, findModel, makeRecognizer, opusDecoder, PRIMED_MS } from "./localear.mjs";
+import { AsyncRecognizer } from "./asyncrec.mjs";
 import { DeckLink } from "./deck.mjs";
 import { Barge } from "./bargein.mjs";
 import { MicEar, MicLink, makeSpotter, opusEncoder, readMicConfig, hotwordsText, backupClip, pruneBackups } from "./mic.mjs";
@@ -138,7 +139,11 @@ const noLocalEar = () => { try { return existsSync(join(DIR, "no-local-ear")); }
 function discordEar() {
   if (!EAR) return null;
   if (!EAR.ear) {
-    EAR.ear = new LocalEar(EAR.rec, earHooks(EAR, "locally"));
+    // The speech model runs in its own thread for this track (asyncrec.mjs): on the main thread it held up the music.
+    let rec = EAR.rec;
+    try { rec = new AsyncRecognizer(EAR.model, { log, onFail: () => { if (EAR.ear) { EAR.ear.nextRec = EAR.rec; EAR.ear.swapRec(); } } }); log("Local listening: speech model in its own thread"); }
+    catch (e) { log("Local listening: own thread failed, using the main one:", e.message); }
+    EAR.ear = new LocalEar(rec, earHooks(EAR, "locally"));
     setInterval(() => { try { EAR.ear.tick(); } catch (e) { log("Local listening error:", e.message); } }, 50).unref?.();
   }
   return EAR.ear;
