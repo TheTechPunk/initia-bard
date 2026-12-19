@@ -9,7 +9,8 @@
 //     and goes to Initia ({t:"musicDevice", at}). Both sides keep it, so it survives restarts and updates.
 //   - "Duck": while anyone at the table talks, the music drops to DUCK of its level, and comes back after they stop.
 import { Readable } from "node:stream";
-import { readFileSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
+import { join, dirname } from "node:path";
 import { createAudioPlayer, createAudioResource, StreamType, NoSubscriberBehavior, AudioPlayerStatus } from "@discordjs/voice";
 import { FRAME, mixFrame } from "./speech.mjs";
 
@@ -205,11 +206,18 @@ export class Music {
     setTimeout(() => { this.onSpoken?.(id); this.apply(); }, 300).unref?.();
   }
 
+  // ears-data/no-duck (the cloud box, 2026-12-18): the table heard the duck as the music skipping when anyone spoke.
+  noDuck() {
+    const now = Date.now();
+    if (!this.stateFile) return false;
+    if (now - (this.noDuckAt || 0) > 5000) { this.noDuckAt = now; try { this.noDuckOn = existsSync(join(dirname(this.stateFile), "no-duck")); } catch { this.noDuckOn = false; } }
+    return !!this.noDuckOn;
+  }
   // Someone at the table is talking (or stopped).
   voice(talking) { this.talking = !!talking; }
   target() {
     if (!this.cfg.on) return 0;
-    return gainFor(this.cfg.volume) * (this.cfg.duck && this.talking ? DUCK : 1) * (this.speaking() ? LORE_DUCK : 1);
+    return gainFor(this.cfg.volume) * (this.cfg.duck && this.talking && !this.noDuck() ? DUCK : 1) * (this.speaking() ? LORE_DUCK : 1);
   }
   ramp() {
     if (!this.active) return;
