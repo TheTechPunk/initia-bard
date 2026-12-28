@@ -1,9 +1,9 @@
 // Table display (the Director, 2026-12-09): the Windows machine at an in-person game runs the Discord call, the TV,
-// the music and the room mic, while the Director plays from the Mac. That PC needs Lore's hands, not Lore's mouth:
+// the music and the recording, while the Director plays from the Mac. That PC needs Lore's hands, not Lore's mouth:
 // record the table (the ears), play Pocket Bard, and take music cues. Initia decides: the Director marks a paired
 // computer "Table display" (Initia > Settings > Music > Computers), Initia refuses that device key everything but
 // music and recording (src/bard.js tableAllows), and says role "table" on every poll. Here the app follows: Lore's face
-// stay off; Pocket Bard, the ears, push cues and updates keep working. Unmarking the computer in Initia brings everything back on the next poll.
+// stays off; Pocket Bard, the ears, push cues and updates keep working. Unmarking the computer in Initia brings everything back on the next poll.
 using System;
 using System.Collections.Generic;
 using System.Windows.Forms;

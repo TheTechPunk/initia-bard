@@ -73,7 +73,7 @@ over it for the reason), and grey when it isn't set up. Right-click it for quick
 - **Open Lore in Initia**
 - **Next track**, **Combat music**, **Pause music cues**, **Mark this moment**, **Mute Lore (off the record)**
 - **Settings** › Pocket Bard check and re-scan, Setup..., Start with Windows, Lore's face, Lore Local API, Lore's
-  mic, Lore's music device, logs, Export / Import config, Install / Uninstall (moving to the Config tab once it's final)
+  Lore's music device, logs, Export / Import config, Install / Uninstall (moving to the Config tab once it's final)
 - Check for updates (shows the running version), Quit
 
 ## Lore's face
