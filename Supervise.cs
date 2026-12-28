@@ -1,5 +1,5 @@
 // Lore Desktop 2.0: which modules the supervisor (Supervisor.cs) looks after in this app, and how it knows they're
-// healthy. Names are fixed (Crew A's splash and Crew D's pre-flight read the same registry): pb, ears, face, api, mic.
+// healthy. Names are fixed (Crew A's splash and Crew D's pre-flight read the same registry): pb, ears, face, api.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -42,12 +42,6 @@ partial class BardApp {
         delegate { faceNotReadySince = DateTime.MinValue; StartFace(); },
         delegate { if (FaceOn) { faceTimer.Stop(); dragTimer.Stop(); dragging = false; } CloseFaceWindows(); },
         FaceCheck);
-
-      Supervisor.Register("mic", "Lore's mic (local listening)",
-        "Pick the mic again in Lore's mic menu, and allow desktop apps to use the microphone in Windows Settings > Privacy.",
-        delegate { Mic.Apply(); },
-        delegate { Mic.Restart(); },
-        MicCheck);
 
       healthTimer.Tick += delegate { Supervisor.Tick(); };
       healthTimer.Start();
@@ -113,14 +107,6 @@ partial class BardApp {
     return null;
   }
 
-  string MicCheck() {
-    if (!Mic.On) return Supervisor.Off;
-    Supervisor.Note("mic", Mic.Status);
-    if (!Mic.Alive) return "the mic pipe isn't running";
-    if (Mic.Status.StartsWith("error")) return Mic.Status;
-    return null;
-  }
-
   // What the app as a whole is doing, for /health (no keys, no URLs with secrets).
   Dictionary<string, object> HealthFacts() {
     var d = new Dictionary<string, object>();
@@ -137,7 +123,6 @@ partial class BardApp {
     d["apiClients"] = api != null ? api.Count : 0;
     d["earsConnected"] = api != null && api.EarsConnected;
     d["earsState"] = Ears.State;
-    d["micStatus"] = Mic.Status;
     d["codexRunning"] = codexRunning;
     d["diagQueued"] = Diag.Queued;
     return d;

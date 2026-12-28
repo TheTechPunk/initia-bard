@@ -22,12 +22,12 @@ namespace LoreDesktop.Tests {
 
     const string SourceSettings = "{\"url\":\"https://app.initia-ds.com\",\"deviceName\":\"GAME-PC\",\"deviceKey\":\"SECRET-ENCRYPTED\",\"deviceId\":\"dev1\",\"jabDir\":\"C:\\\\jab\",\"pollSeconds\":3,\"localApi\":true,\"portraitsDir\":\"D:\\\\P\"}";
 
-    // A source PC with settings (including its pairing), Lore's face and mic; exported to a file.
+    // A source PC with settings (including its pairing), Lore's face and music device; exported to a file.
     string ExportFromSourcePc() {
       var h = NewHome();
       h.Write("settings.json", SourceSettings);
       h.Write("face.json", "{\"on\":true,\"right\":1200,\"bottom\":800}");
-      h.Write("mic-settings.json", "{\"on\":true,\"device\":\"Elgato Wave:3\",\"beepLocal\":true}");
+      h.Write("music-device.json", "{\"device\":\"CABLE Output\"}");
       string f = Path.Combine(files, "source" + ConfigTransfer.Extension);
       ConfigTransfer.Export(f);
       return f;
@@ -73,7 +73,7 @@ namespace LoreDesktop.Tests {
     public void Export_writes_manifest_and_only_files_that_exist() {
       string f = ExportFromSourcePc();
       var e = Entries(f);
-      Assert.Equal(new[] { "face.json", "manifest.json", "mic-settings.json", "settings.json" }, e.Keys.OrderBy(k => k, StringComparer.Ordinal).ToArray());
+      Assert.Equal(new[] { "face.json", "manifest.json", "music-device.json", "settings.json" }, e.Keys.OrderBy(k => k, StringComparer.Ordinal).ToArray());
       var m = Json.Deserialize<Dictionary<string, object>>(e["manifest.json"]);
       Assert.Equal("loreconfig", m["kind"]);
       Assert.Equal(1, m["v"]);
@@ -82,7 +82,7 @@ namespace LoreDesktop.Tests {
       Assert.Equal(Environment.MachineName, m["machine"]);
       Assert.Equal(3, ((System.Collections.ICollection)m["files"]).Count);
       Assert.False(File.Exists(f + ".tmp"));
-      // Face and mic go as they are.
+      // Face and music device go as they are.
       Assert.Equal("{\"on\":true,\"right\":1200,\"bottom\":800}", e["face.json"]);
     }
 
@@ -111,7 +111,7 @@ namespace LoreDesktop.Tests {
       Assert.Equal("D:\\P", s["portraitsDir"]);
       Assert.Equal(3, s["pollSeconds"]);
       Assert.Equal("{\"on\":true,\"right\":1200,\"bottom\":800}", target.Read("face.json"));
-      Assert.Contains("Elgato", target.Read("mic-settings.json"));
+      Assert.Contains("CABLE Output", target.Read("music-device.json"));
       // The old settings are kept beside the new ones.
       Assert.Contains("THIS-PC-KEY", target.Read("settings.json.before-import"));
       Assert.Contains("\"localApi\":false", target.Read("settings.json.before-import"));

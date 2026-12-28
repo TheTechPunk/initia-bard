@@ -5,7 +5,7 @@
 // One console line per module ("> Pocket Bard ...... ok"). Closes after Done(), or on its own after 15 s.
 // Drawn with GDI+ on its own thread (no WebView2), so it shows at once and keeps moving while the UI thread is busy
 // starting the bridge. Everything is a no-op in the Initia Bard build. Thread-safe: call from anywhere.
-// Module names match Supervisor (Crew B): pb, ears, face, api, mic; plus "initia" (first good poll).
+// Module names match Supervisor (Crew B): pb, ears, face, api; plus "initia" (first good poll).
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -31,7 +31,6 @@ public static class Splash {
       case "ears": return "ears";
       case "face": return "face";
       case "api": return "local link";
-      case "mic": return "mic";
       case "initia": return "Initia";
       default: return name;
     }
@@ -96,7 +95,7 @@ public static class Splash {
     });
     t.IsBackground = true; t.Start();
   }
-  static readonly string[] DemoModules = { "initia", "pb", "ears", "api", "face", "mic" };
+  static readonly string[] DemoModules = { "initia", "pb", "ears", "api", "face" };
 
   // Build check (release.yml): renders the splash off screen on a simulated clock and saves frames
   // (frame-000.png ... at 25 fps) so a person can see it without running Lore. Returns 0 when it drew.

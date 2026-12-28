@@ -86,7 +86,6 @@ partial class BardApp : ApplicationContext {
   public BardApp(bool forceSetup, bool updated, bool installed) {
     justUpdated = updated;
     settings = Setup.Load();
-    Mic.Blocked = settings.table; // Table.cs: before AddMicMenu starts the mic
     ProcLoop.StartKeeper(); // keeps Pocket Bard's level where "Hear Pocket Bard on this computer" wants it
     PocketBard.Log = Log;
     Log(Brand.Name + " " + Brand.LabelAndVersion + " started" + (Installer.RunningInstalled ? " (installed)." : " from " + Installer.Self + "."));
@@ -106,7 +105,7 @@ partial class BardApp : ApplicationContext {
     menu.Items.Add(pauseItem);
     pauseItem.Click += delegate { pauseItem.Checked = !pauseItem.Checked; Log(pauseItem.Checked ? "Cues paused." : "Cues resumed."); };
     menu.Items.Add("Mark this moment", null, delegate { Quick("mark.tap", "Marked."); });
-    var muteItem = new ToolStripMenuItem("Mute Lore (off the record)", null, delegate { Quick("pause.toggle", null); }) { ToolTipText = "No recording and no Hey Lore until you press it again (the same as /listen pause)." };
+    var muteItem = new ToolStripMenuItem("Mute Lore (off the record)", null, delegate { Quick("pause.toggle", null); }) { ToolTipText = "No recording until you press it again (the same as /listen pause)." };
     menu.Items.Add(muteItem);
     menu.Items.Add(new ToolStripSeparator());
     if (Brand.IsLore) menu.Items.Add("Ready for Friday?", null, delegate { ShowFridayCheck(); }); // Welcome.cs
@@ -122,7 +121,6 @@ partial class BardApp : ApplicationContext {
     sm.Items.Add(autoItem);
     AddFaceMenu(sm);
     AddDeckMenu(sm);
-    AddMicMenu(sm);
     // Lore's music: which recording device (the virtual cable Pocket Bard plays into) Lore streams to the voice channel.
     var musicItem = new ToolStripMenuItem("Lore's music device");
     musicItem.DropDownItems.Add("(loading)");
@@ -258,18 +256,16 @@ partial class BardApp : ApplicationContext {
 
   void Begin() {
     settings = Setup.Load();
-    Mic.Blocked = settings.table;
     initia = new Initia(settings.url, Setup.Unprotect(settings.deviceKey));
     // The splash (Splash.cs) waits for these; each reports in as the supervisor sees it come up (Supervise.cs),
     // and it closes after 15 s regardless.
     Splash.Expect("initia"); Splash.Expect("pb"); Splash.Expect("ears");
     if (settings.localApi || (facePrefs != null && facePrefs.on && !TableMode)) Splash.Expect("api");
     if (facePrefs != null && facePrefs.on && !TableMode) Splash.Expect("face");
-    if (Mic.On) Splash.Expect("mic");
     timer.Start();
     updateTimer.Start();
     StartPush(); // Push.cs: cues the moment they're queued; the 2 s poll above stays as the fallback
-    // Pocket Bard's bridge, Lore's ears (they idle until a game starts), the Local API, Lore's face and the local mic
+    // Pocket Bard's bridge, Lore's ears (they idle until a game starts), the Local API and Lore's face
     // all start and heal under the supervisor (Supervise.cs): one failing never stops the others.
     Supervise();
   }
@@ -560,7 +556,7 @@ partial class BardApp : ApplicationContext {
     }
     return "lore-ready";
   }
-  // Recording and Hey Lore change between polls: the ears' updates (Deck.cs) refresh the face in the tray too.
+  // Recording and speaking change between polls: the ears' updates (Deck.cs) refresh the face in the tray too.
   void RefreshTrayFace() { if (Brand.IsLore) SetIcon(iconState, iconTip); }
 
   public static void Log(string msg) {

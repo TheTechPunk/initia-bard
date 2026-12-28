@@ -2,7 +2,7 @@
 // double-clicking the file, or Lore Desktop's first run) reads it back. Both apps have both.
 //
 // A .loreconfig is a zip: manifest.json plus the small settings files from %LOCALAPPDATA%\InitiaBard (Initia address,
-// device name, polling, Stream Deck keys on/off, portraits folder; Lore's face; mic and headset; Lore's music device;
+// device name, polling, Stream Deck keys on/off, portraits folder; Lore's face; Lore's music device;
 // Pocket Bard's saved library scan). It never holds the device key: that stays encrypted on its PC, so the same PC
 // keeps its pairing and a new PC pairs once with a code. Importing keeps this PC's own pairing and Java bridge folder.
 using System;
@@ -21,7 +21,6 @@ public static class ConfigTransfer {
   static readonly string[][] Files = {
     new[] { "settings.json", "Initia address, device name, Stream Deck keys, portraits folder" },
     new[] { "face.json", "Lore's face: on/off, position" },
-    new[] { "mic-settings.json", "Lore's mic, headset beep, backup" },
     new[] { "music-device.json", "Lore's music device" },
     new[] { "pb-catalog.json", "Pocket Bard's saved library scan" },
   };

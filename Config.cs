@@ -104,12 +104,6 @@ partial class BardApp {
         return on ? "Lore's face is coming up." : "Lore's face is off.";
       }
       case "cues": pauseItem.Checked = Bool(m); Log(pauseItem.Checked ? "Cues paused." : "Cues resumed."); return null;
-      case "mic.on": Mic.Change(c => c.on = Bool(m)); return null;
-      case "mic.device": Mic.Change(c => c.device = v); return null;
-      case "mic.beepLocal": Mic.Change(c => c.beepLocal = Bool(m)); return null;
-      case "mic.beepDevice": Mic.Change(c => c.beepDevice = v); return null;
-      case "mic.backup": Mic.Change(c => c.backup = Bool(m)); return null;
-      case "mic.recordMuted": Mic.Change(c => c.recordMuted = Bool(m)); return null;
       case "music.device": Audio.Choose(v, true); return null;
       case "do": return ConfigAction(v);
     }
@@ -123,10 +117,8 @@ partial class BardApp {
       case "update": { var _ = CheckUpdateFromConfig(); return "Checking for updates."; }
       case "setup": OpenSetup(); return null;
       case "friday": ShowFridayCheck(); return null; // Welcome.cs: "Ready for Friday?"
-      case "beep": Mic.Beep(); return null;
       case "log": OpenText(Setup.LogFile); return null;
       case "earslog": OpenText(Ears.LogFile); return null;
-      case "miccopies": try { Directory.CreateDirectory(Mic.BackupDir); Process.Start("explorer.exe", "\"" + Mic.BackupDir + "\""); } catch { } return null;
       case "install":
         if (Installer.RunningInstalled) return "Already installed.";
         using (var f = new InstallForm()) {
@@ -154,18 +146,15 @@ partial class BardApp {
   static void OpenText(string file) { try { Process.Start("notepad.exe", "\"" + file + "\""); } catch { } }
 
   Dictionary<string, object> ConfigState(string note) {
-    var mic = Mic.Settings;
-    List<string> ins, outs;
+    List<string> ins;
     try { ins = Audio.Devices(); } catch { ins = new List<string>(); }
-    try { outs = Mic.OutputDevices(); } catch { outs = new List<string>(); }
     return Initia.D(
       "t", "config", "note", note,
       "version", Initia.Version, "installed", Installer.RunningInstalled, "device", settings != null ? settings.deviceName ?? "" : "",
       "autostart", Setup.Autostart, "deck", settings != null && settings.localApi, "deckRunning", DeckOn,
       "face", facePrefs != null && facePrefs.on, "faceRunning", FaceOn, "cuesPaused", pauseItem.Checked,
       "pbStatus", statusItem.Text,
-      "mic", Initia.D("on", mic.on, "device", mic.device ?? "", "beepLocal", mic.beepLocal, "beepDevice", mic.beepDevice ?? "", "backup", mic.backup, "recordMuted", mic.recordMuted, "status", Mic.Status),
-      "inputs", ins, "outputs", outs,
+      "inputs", ins,
       "music", Initia.D("device", Audio.Chosen, "playing", Audio.InUse ?? ""));
   }
 }

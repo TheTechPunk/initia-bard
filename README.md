@@ -86,9 +86,8 @@ click-through everywhere except the face and whatever it is showing.
   Ctrl+Alt+Z were deleted 2026-12-16; chat with Lore in Initia, Discord or Codex.)
 - **Right-click**: open Lore in Initia, mark this moment, switch up the track, pre-flight check, hide for 30 minutes,
   turn the face off.
-- The face shows Lore ready, listening, thinking, speaking, in trouble, muted, or the red crosshair in combat. Answers
-  to "Hey Lore" and hero commands appear next to it; combat advice only while Codex is in front; nothing pops up
-  while you're talking. 15 minutes before a game it runs a pre-flight check with one-click fixes.
+- The face shows Lore ready, speaking, in trouble, muted, or the red crosshair in combat. Hero commands' answers
+  appear next to it; nothing pops up while you're talking. 15 minutes before a game it runs a pre-flight check with one-click fixes.
 
 The pages come from Initia (`/bard/desktop/`), so most changes don't need a new Initia Bard. It uses the WebView2
 runtime that ships with Windows 10 and 11. Turning the face on also starts the local API for that run, because
@@ -155,34 +154,10 @@ sends each burst of speech to Initia as a short clip. Only people who opted in (
 - It holds no Discord token. Lore's own Discord connection, inside Initia, asks Discord to join and passes the
   short-lived voice pass along.
 - Clips that can't be uploaded wait in `%LOCALAPPDATA%\InitiaBard\ears-data\spool` and are retried every 30 seconds.
-- **Hey Lore, heard locally:** the Director's own track also goes through an offline speech model on this PC
-  (sherpa-onnx streaming Zipformer, English, shipped inside LoreEars.zip; nothing leaves the PC for it). It hears the
-  end of a sentence about half a second after the Director stops, so a "Hey Lore, ..." clip is sent right then with
-  its words, and Initia acts without waiting for the cloud transcript. Nobody else's audio goes through it. If the
-  model is missing, the log says "Local listening off" and everything works as before.
-- **Hey Lore in two steps (ears 1.5.0):** say "Hey Lore", pause, and a short rising beep (made on this PC) says Lore
-  is ready; then give the order. The clip stays open up to 8 seconds for it. When the order ends, "Processing." plays
-  from this PC too, once Initia has sent that line once this run. "Hey Lore, <order>" in one breath still works.
+- The ears only record. Initia transcribes the clips after the game, not during it. (Hands-free "Hey Lore" orders, the
+  offline speech model and the PC's own mic were removed in ears 1.17.0, 2026-12-28.)
 - Its log: tray menu › **Open Lore's ears log**.
 - Source: [`ears/`](ears) (Node, `@discordjs/voice` with Discord's end-to-end voice encryption).
-
-### Lore hears your own mic (local listening, ears 1.7.0, off by default)
-
-Tray menu › **Lore's mic (local listening)** › **Lore hears my mic**. While Lore records a session, Initia Bard records
-the Director's PC mic ([`Mic.cs`](Mic.cs), plain waveIn, 48 kHz mono) into a private named pipe (only this Windows
-user can open it) and the ears ([`ears/mic.mjs`](ears/mic.mjs)) hear "Hey Lore" there instead of on the Discord track:
-
-- A tiny offline keyword spotter (sherpa-onnx KWS, ~5 MB, no key) listens for "Hey Lore" on every word, next to the
-  same streaming recognizer as before. Tonight's campaign names come from Initia as hotwords for that recognizer.
-- "Hey Lore" works with Discord muted. Plain table talk is put on the record only when
-  Discord also heard you (mute and push-to-talk still mean off the record), unless **Record me even while Discord has
-  me muted** is ticked.
-- **Ready beep in my headset only** plays the "I'm listening" chirp on the chosen **Headset**, not in the channel.
-  Lore's spoken lines ("Processing.", answers) still go to the voice channel.
-- **Keep a copy of my track on this PC** (on by default once the mic is on): every clip that goes to Initia is also
-  saved in `%LOCALAPPDATA%\InitiaBard\ears-data\mic-backup\<session>\`, kept 30 days.
-- If the mic stops (unplugged, Windows' mic privacy switch, Initia Bard restarting), the ears go back to the Discord
-  track by themselves within a couple of seconds.
 
 ### Lore's music in the voice channel
 
@@ -196,7 +171,6 @@ they record on. Turn it on, set the volume and pick the device on Initia's **Lor
 
 ### Lore's voice
 
-Lore can speak in the voice channel: a greeting, a short "heard you" when the Director says "Hey Lore", and reading an
-approved recap. Initia makes the audio (ElevenLabs, with its robot filter) and the ears fetch it as a WAV from
+Lore can speak in the voice channel: a greeting, and reading an approved recap. Initia makes the audio (ElevenLabs, with its robot filter) and the ears fetch it as a WAV from
 `/bard/ears/say` and play it on the same player as the music ([`ears/speech.mjs`](ears/speech.mjs)). The music dips to
 about a third while he talks. Lore's own voice never reaches the transcript, the same way his music doesn't.

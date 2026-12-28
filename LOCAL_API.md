@@ -29,8 +29,7 @@ When on, Initia Bard writes `%LOCALAPPDATA%\InitiaBard\local-api.json`:
 | `{"t":"hello","client":"streamdeck","v":1}` | Optional. Names the client in Bard's log. `client` is `streamdeck`, `ears`, `face` or anything short. |
 | `{"t":"cmd","id":"k1","cmd":"pb.next"}` | Run a command (table below). `id` is any short string; the `ack` echoes it. |
 | `{"t":"ears","face":"listening","rec":true}` | Lore's ears only: what Lore is doing right now (see `lore.face`). Either field may be left out. |
-| `{"t":"ears","talking":true}` | Lore's ears only: the Director started (`true`) or stopped (`false`, after 300 ms of quiet) talking, on whichever track Lore hears them (local mic or Discord). For the face, which holds its remarks while they talk. |
-| `{"t":"ears","heard":"switch to"}` | Lore's ears only (optional, for the face): the words heard so far in an open command window. |
+| `{"t":"ears","talking":true}` | Lore's ears only: the Director started (`true`) or stopped (`false`, after 300 ms of quiet) talking. For the face, which holds its remarks while they talk. |
 | `{"t":"ping"}` | Bard answers `{"t":"pong"}`. |
 | `{"t":"health"}` | Bard answers `{"t":"health", ...}`: the health document (see Health below). |
 
@@ -76,16 +75,15 @@ Clients must ignore fields they don't know; later versions only add fields.
 
 | `cmd` | What it does |
 |---|---|
-| `talk.tap` | Tap to talk. Lore's ears play the ready beep and treat the Director's next sentence (within 8 s) as a "Hey Lore" order. A second tap while listening cancels. With "Lore hears my mic" ticked in Initia Bard's tray (W4, `Mic.cs`, `ears/mic.mjs`) the order is heard on the PC's own mic, so it works with Discord muted; otherwise it uses the Director's Discord track, so their Discord mic must be on. |
-| `pb.next` | Switch up the track, silently: another approved scene for the music state that's on (the same pick as "Hey Lore, switch up the track"), with no spoken line and no chat message. |
+| `pb.next` | Switch up the track, silently: another approved scene for the music state that's on (the same pick as typing "switch up the track" to Lore), with no spoken line and no chat message. |
 | `pb.prev` | Back to the scene that played before this one. |
 | `combat.toggle` | Not in a fight: Combat music. In a fight: Victory music (Explore follows on its own, as when Codex ends a fight). It does not start or end initiative in Codex itself. |
-| `mark.tap` | Bookmark this minute of the session in Initia's LIVE notes, and open a 3 s note window on the ears. A mark that can't reach Initia waits on this PC and is sent later. |
+| `mark.tap` | Bookmark this minute of the session in Initia's LIVE notes. A mark that can't reach Initia waits on this PC and is sent later. |
 | `undo.last` | Undo Lore's last action (the same as Ctrl+Alt+Z). The ack has `"result":{"answer":"Undone: 5 damage to Bomb."}`. |
 
 ## Health (Lore Desktop 2.0)
 
-Every module (`pb` Pocket Bard bridge, `ears` Lore's ears, `api` this API, `face` Lore's face, `mic` local mic)
+Every module (`pb` Pocket Bard bridge, `ears` Lore's ears, `api` this API, `face` Lore's face)
 runs under a supervisor (`Supervisor.cs`): it checks each one every second, restarts a failing one after a back-off
 (2 s, 4 s, 8 s ... 60 s), and one failing never stops the others. Five failures in a row turn a module red; it keeps
 retrying every 60 s, and two healthy minutes forget the failures.
@@ -110,7 +108,7 @@ The document (no keys or tokens: errors are scrubbed of anything key-shaped):
   "events": [ { "at": "...", "name": "ears", "from": "green", "to": "amber", "error": "...", "restarts": 1 } ],
   "process": { "pid": 1234, "workingSetMB": 180, "privateMB": 150, "threads": 40, "handles": 900, "cpuSec": 12, "gcHeapMB": 20 },
   "app_state": { "setUp": true, "online": true, "pollFailures": 0, "lastProblem": null, "pocketBard": { "running": true, "scene": "..." },
-                 "face": true, "deck": true, "apiClients": 2, "earsConnected": true, "earsState": "running", "micStatus": "off",
+                 "face": true, "deck": true, "apiClients": 2, "earsConnected": true, "earsState": "running",
                  "codexRunning": true, "cuesPaused": false, "installed": true, "bridgeStarted": true, "diagQueued": 0 } }
 ```
 

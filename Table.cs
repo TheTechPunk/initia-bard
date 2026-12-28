@@ -3,7 +3,7 @@
 // record the table (the ears), play Pocket Bard, and take music cues. Initia decides: the Director marks a paired
 // computer "Table display" (Initia > Settings > Music > Computers), Initia refuses that device key everything but
 // music and recording (src/bard.js tableAllows), and says role "table" on every poll. Here the app follows: Lore's face
-// and the local mic stay off; Pocket Bard, the ears, push cues and updates keep working. Unmarking the computer in Initia brings everything back on the next poll.
+// stay off; Pocket Bard, the ears, push cues and updates keep working. Unmarking the computer in Initia brings everything back on the next poll.
 using System;
 using System.Collections.Generic;
 using System.Windows.Forms;
@@ -23,7 +23,7 @@ partial class BardApp {
     return true;
   }
 
-  // The tray for a table display: the Director's Lore link, the face and the local mic are hidden.
+  // The tray for a table display: the Director's Lore link, and the face are hidden.
   void TableMenu(ContextMenuStrip menu) {
     if (!TableMode) return;
     foreach (ToolStripItem it in menu.Items)
@@ -31,7 +31,7 @@ partial class BardApp {
     var settingsItem = FindItem(menu.Items, "Settings") as ToolStripMenuItem;
     if (settingsItem != null)
       foreach (ToolStripItem it in settingsItem.DropDownItems)
-        if (it == faceItem || it.Text == "Lore's mic (local listening)") it.Visible = false;
+        if (it == faceItem) it.Visible = false;
     menu.Items.Insert(1, new ToolStripMenuItem("Table display: music and recording only") { Enabled = false, ToolTipText = "Set in Initia > Settings > Music > Computers." });
   }
 
