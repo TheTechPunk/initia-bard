@@ -122,6 +122,10 @@ public class PushLink {
 
   // "cue" messages: {"t":"cue","id":123,"at":...}. Kept dependency-free (both builds parse JSON differently).
   public static bool IsCue(string msg) { return msg != null && msg.IndexOf("\"t\":\"cue\"", StringComparison.Ordinal) >= 0; }
+  public static long CueId(string msg) {
+    var m = System.Text.RegularExpressions.Regex.Match(msg ?? "", "\"id\":\\s*(\\d+)"); long id;
+    return m.Success && long.TryParse(m.Groups[1].Value, out id) ? id : 0;
+  }
 }
 
 // The app's side: start with Begin(), stop on Quit(); a cue nudge runs the poll now (or right after the one running).
@@ -138,7 +142,12 @@ partial class BardApp {
     if (key == null || string.IsNullOrEmpty(settings.url)) return;
     uiContext = SynchronizationContext.Current ?? new System.Windows.Forms.WindowsFormsSynchronizationContext();
     push = new PushLink(settings.url, key, uiContext) { Log = Log };
-    push.OnMessage = delegate(string m) { if (PushLink.IsCue(m)) KickPoll(); };
+    push.OnMessage = delegate(string m) {
+      if (!PushLink.IsCue(m)) return;
+      // An order newer than the one being carried out: its ambience rows give way.
+      if (cueRunning && PushLink.CueId(m) > runningCue) PocketBard.NewerWaiting = true;
+      KickPoll();
+    };
     push.OnState = delegate(bool up) { if (up) KickPoll(); }; // anything queued while the link was down
     push.Start();
   }
