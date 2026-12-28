@@ -291,12 +291,12 @@ partial class BardApp : ApplicationContext {
       long hwnd = PocketBard.Window();
       // A push nudge (Push.cs): poll first. Reading Pocket Bard can take a second or more, and the cue is waiting.
       bool kicked = kickPending; kickPending = false;
-      if (!kicked && (DateTime.Now - lastRead).TotalSeconds >= 6) {
+      if (!StandingBy && !kicked && (DateTime.Now - lastRead).TotalSeconds >= 6) {
         if (!PbBridge.Ready) now = new PbNow { running = hwnd != 0 }; // the supervisor is bringing the bridge back
         else try { now = PocketBard.Read(hwnd); pbReadFails = 0; } catch (Exception e) { now = new PbNow { running = hwnd != 0 }; pbReadFails++; pbReadError = e.Message; Log("Read failed: " + e.Message); }
         lastRead = DateTime.Now;
       }
-      var body = Initia.D("accept", hwnd != 0 && !pauseItem.Checked, "now", now != null ? now.ToJson() : null);
+      var body = Initia.D("accept", !StandingBy && hwnd != 0 && !pauseItem.Checked, "now", now != null ? now.ToJson() : null);
       if (DeckOn) body["deck"] = true;
       var list = string.Join("|", PocketBard.SceneList);
       if (list != "" && (list != sentScenes || (DateTime.Now - lastScenes).TotalMinutes >= 10)) { body["scenes"] = PocketBard.SceneList.ToList(); sentScenes = list; lastScenes = DateTime.Now; }
@@ -304,12 +304,14 @@ partial class BardApp : ApplicationContext {
       var r = await initia.Poll(body);
       if (SyncTableRole(r)) return; // Table.cs: Initia changed this PC's role; restarting into it
       if (failures > 0) timer.Interval = Math.Max(1, settings.pollSeconds) * 1000;
+      SyncStandby(r); LaunchWanted(r, hwnd != 0); // StandBy.cs: who plays and records
       failures = 0; warnedOffline = false;
       Splash.Step("initia", true);
       OnPollDeck(r);
-      if (pendingCatalog != null) { var c = pendingCatalog; pendingCatalog = null; await SendCatalog(c); }
+      if (StandingBy) { }
+      else if (pendingCatalog != null) { var c = pendingCatalog; pendingCatalog = null; await SendCatalog(c); }
       else if (r.ContainsKey("needCatalog") && Equals(r["needCatalog"], true) && !catalogAsked) { catalogAsked = true; OfferSavedCatalog(); }
-      await SendSounds(r.ContainsKey("needSounds") && Equals(r["needSounds"], true));
+      if (!StandingBy) await SendSounds(r.ContainsKey("needSounds") && Equals(r["needSounds"], true));
       var cue = r.ContainsKey("cue") ? r["cue"] as Dictionary<string, object> : null;
       if (cue != null) await RunCue(cue);
       var pic = r.ContainsKey("portrait") ? r["portrait"] as Dictionary<string, object> : null;
@@ -317,7 +319,8 @@ partial class BardApp : ApplicationContext {
       var cmod = r.ContainsKey("codexMod") ? r["codexMod"] as Dictionary<string, object> : null;
       if (cmod != null) await UpdateCodexMod(cmod);
       string what = now == null || !now.running ? "Pocket Bard closed" : (now.scene ?? "nothing playing") + (now.state != null ? " · " + now.state : "");
-      SetIcon(hwnd == 0 ? "amber" : "green", Brand.Name + (TableMode ? " (table display)" : "") + ": connected · " + what);
+      if (StandingBy) SetIcon("green", Brand.Name + ": " + standby + " plays and records");
+      else SetIcon(hwnd == 0 ? "amber" : "green", Brand.Name + (TableMode ? " (table display)" : "") + ": connected · " + what);
       if (justUpdated) { justUpdated = false; Updater.Cleanup(); }
       var flush = Reports.Flush(initia); // queued error reports, in the background
       if ((DateTime.Now - lastDiag).TotalSeconds >= 5) { lastDiag = DateTime.Now; var _d = Diag.Flush(initia); } // live diagnostics
@@ -464,7 +467,15 @@ partial class BardApp : ApplicationContext {
   }
   void Problem(string msg) { Log(msg); SetIcon("red", Brand.Name + ": " + Trim(msg, 50)); tray.ShowBalloonTip(5000, Brand.Name, msg, ToolTipIcon.Warning); }
 
+  // StandBy.cs: the Pocket Bard menu items have nothing to do here while another computer plays the music.
+  bool StandbyNotice() {
+    if (!StandingBy) return false;
+    tray.ShowBalloonTip(4000, Brand.Name, standby + " runs Pocket Bard, Spotify and recording. This computer stands by.", ToolTipIcon.Info);
+    return true;
+  }
+
   void CheckNow() {
+    if (StandbyNotice()) return;
     if (busy || !bridgeStarted) { tray.ShowBalloonTip(3000, Brand.Name, bridgeStarted ? "Busy, try again in a moment." : "Finish Setup first.", ToolTipIcon.Info); return; }
     busy = true;
     try {
@@ -477,6 +488,7 @@ partial class BardApp : ApplicationContext {
   }
 
   void Rescan() {
+    if (StandbyNotice()) return;
     if (busy || !bridgeStarted) { tray.ShowBalloonTip(3000, Brand.Name, bridgeStarted ? "Busy, try again in a moment." : "Finish Setup first.", ToolTipIcon.Info); return; }
     busy = true;
     tray.ShowBalloonTip(4000, Brand.Name, "Scanning Pocket Bard's library. This takes about 5 minutes; nothing will play. Making Pocket Bard's window tall finds more.", ToolTipIcon.Info);
