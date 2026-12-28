@@ -104,7 +104,7 @@ public static class Splash {
     var t0 = new DateTime(2026, 1, 1); double now = 0;
     Clock = delegate { return t0.AddSeconds(now); };
     lock (gate) { rows.Clear(); done = false; finalLine = null; }
-    double[] at = { 0.9, 1.3, 1.8, 2.2, 2.7, 3.1 };
+    double[] at = { 0.9, 1.3, 1.8, 2.2, 2.7 };
     int frame = 0, next = 0;
     using (var f = new SplashForm { demo = true })
       for (; now <= 5.4; now += 0.04, frame++) {
