@@ -466,6 +466,7 @@ public static class PocketBard {
       if (!same) {
         if (LevelsOf != scn) Levels.Clear();
         LevelsOf = scn;
+        Walk(hwnd); // the waits above read only the top of the page: the Variation list and the rows are below it
         string n = SetSound(hwnd, variation, ambience);
         if (n != null) LastNote = LastNote == null ? n : LastNote + "; " + n;
       }
