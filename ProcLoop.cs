@@ -500,6 +500,9 @@ public sealed class LoopSource {
   int head, count; bool primed;
   readonly object rg = new object();
 
+  // Lore's fade around a scene change, and a short record of how loud this app was (before and after the fade).
+  public readonly Fader Fade = new Fader();
+
   bool wasPlaying; int lastPush;
   // A gap only counts while the app is playing (it delivered in the last 2 s): a paused app isn't skipping.
   bool Live { get { return wasPlaying && unchecked(Environment.TickCount - lastPush) < 2000; } }
@@ -521,13 +524,102 @@ public sealed class LoopSource {
   public int TakeShort() { lock (rg) { int n = shortFrames; shortFrames = 0; return n; } }
   public void PullInto(float[] acc) {
     lock (rg) {
-      if (!primed) { if (Live) shortFrames++; return; }
+      if (!primed) { if (Live) shortFrames++; Fade.Skip(acc.Length / Audio.Channels); return; }
       int n = Math.Min(acc.Length, count);
-      for (int i = 0; i < n; i++) acc[i] += ring[(head + i) % Cap];
+      Fade.Begin();
+      for (int i = 0; i < n; i++) { float v = ring[(head + i) % Cap]; acc[i] += Fade.Apply(v, i % Audio.Channels == Audio.Channels - 1); }
+      Fade.End(n);
       head = (head + n) % Cap; count -= n;
       wasPlaying = true;
       if (n < acc.Length && Live) shortFrames++;
       if (count == 0 && n < acc.Length) primed = false;
     }
+  }
+}
+
+// Lore's fade on the way to the voice channel: the old scene goes down before Pocket Bard switches, the new one comes up
+// after (Director, 2026-12-28). Only the copy Lore sends is faded: Pocket Bard's own sliders never move. The capture thread
+// runs it sample by sample; To() and WaitDown() are called from the thread that drives Pocket Bard.
+public sealed class Fader {
+  public const int OutMs = 900, InMs = 1300;
+  const int StuckMs = 15000;                      // a fade-out nobody ended (a crash mid-switch) lets go by itself
+  readonly object g = new object();
+  double level = 1, target = 1, step; int asked, lastRun = Environment.TickCount - 100000;
+  // What went by, one entry per 20 ms frame: when, how loud the app was, how loud it went out (RMS, 0-1).
+  const int Keep = 1500;
+  readonly int[] at = new int[Keep]; readonly float[] pre = new float[Keep], post = new float[Keep]; int used;
+  double sumPre, sumPost;
+
+  // Is sound being captured right now? If not there is nothing to fade and nobody to hear it.
+  public bool Running { get { lock (g) return unchecked(Environment.TickCount - lastRun) < 400; } }
+  public double Level { get { lock (g) return level; } }
+  public void To(double t, int ms) {
+    lock (g) {
+      target = Math.Max(0, Math.Min(1, t)); asked = Environment.TickCount;
+      if (unchecked(Environment.TickCount - lastRun) >= 400 || ms <= 0) { level = target; step = 0; }
+      else step = 1000.0 / ms / Audio.Rate;       // per sample frame, full range in `ms`
+    }
+  }
+  public bool Down { get { lock (g) return level <= 0.0001 || unchecked(Environment.TickCount - lastRun) >= 400; } }
+
+  public void Begin() {
+    System.Threading.Monitor.Enter(g);
+    lastRun = Environment.TickCount; sumPre = 0; sumPost = 0;
+    if (target < 1 && unchecked(Environment.TickCount - asked) > StuckMs) { target = 1; step = 1000.0 / InMs / Audio.Rate; }
+  }
+  // The square of a straight line sounds like an even fade; a straight line seems to stay loud and then drop away.
+  public float Apply(float v, bool lastChannel) {
+    float o = (float)(v * level * level);
+    sumPre += v * v; sumPost += o * o;
+    if (lastChannel && level != target) level = level < target ? Math.Min(target, level + step) : Math.Max(target, level - step);
+    return o;
+  }
+  public void End(int samples) {
+    int i = used++ % Keep; at[i] = Environment.TickCount;
+    pre[i] = samples > 0 ? (float)Math.Sqrt(sumPre / samples) : 0; post[i] = samples > 0 ? (float)Math.Sqrt(sumPost / samples) : 0;
+    System.Threading.Monitor.Exit(g);
+  }
+  // No sound this frame (the app is silent or between scenes): the fade still moves on.
+  public void Skip(int frames) {
+    lock (g) {
+      lastRun = Environment.TickCount;
+      double d = step * frames; if (level < target) level = Math.Min(target, level + d); else if (level > target) level = Math.Max(target, level - d);
+      int i = used++ % Keep; at[i] = lastRun; pre[i] = 0; post[i] = 0;
+    }
+  }
+  // 16-bit sound from a virtual cable: the whole recording is faded.
+  public void Apply16(byte[] b, int n) {
+    Begin();
+    int samples = n / 2;
+    for (int i = 0; i < samples; i++) {
+      short v = (short)(b[2 * i] | b[2 * i + 1] << 8);
+      int o = (int)Math.Round(Apply(v / 32768f, i % Audio.Channels == Audio.Channels - 1) * 32768f);
+      o = Math.Max(-32768, Math.Min(32767, o)); b[2 * i] = (byte)o; b[2 * i + 1] = (byte)(o >> 8);
+    }
+    End(samples);
+  }
+  // The loudest the app itself was in the last `ms`; null when nothing is being captured.
+  public float? Loudest(int ms) {
+    if (!Running) return null;
+    lock (g) {
+      float m = 0; int now = Environment.TickCount;
+      for (int k = 0; k < Math.Min(used, Keep); k++) if (unchecked(now - at[k]) <= ms) m = Math.Max(m, pre[k]);
+      return m;
+    }
+  }
+  // For checking a change by ear's numbers: [ms ago, app level, sent level] every 100 ms, newest last.
+  public List<object> History(int ms) {
+    var r = new List<object>();
+    lock (g) {
+      int now = Environment.TickCount, n = Math.Min(used, Keep);
+      float a = 0, b = 0; int c = 0;
+      for (int k = n; k >= 1; k--) {
+        int i = (used - k) % Keep; int ago = unchecked(now - at[i]);
+        if (ago > ms) continue;
+        a = Math.Max(a, pre[i]); b = Math.Max(b, post[i]);
+        if (++c == 5) { r.Add(new object[] { ago, Math.Round(a, 4), Math.Round(b, 4) }); a = b = 0; c = 0; }
+      }
+    }
+    return r;
   }
 }

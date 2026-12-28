@@ -312,6 +312,7 @@ partial class BardApp : ApplicationContext {
       await SendSounds(r.ContainsKey("needSounds") && Equals(r["needSounds"], true));
       var cue = r.ContainsKey("cue") ? r["cue"] as Dictionary<string, object> : null;
       if (cue != null) await RunCue(cue);
+      else if (pendingAmb != null) FinishAmbience();
       var pic = r.ContainsKey("portrait") ? r["portrait"] as Dictionary<string, object> : null;
       if (pic != null) await SavePortrait(pic);
       var cmod = r.ContainsKey("codexMod") ? r["codexMod"] as Dictionary<string, object> : null;
@@ -329,6 +330,25 @@ partial class BardApp : ApplicationContext {
     finally { busy = false; PushDeck(); AfterTick(); }
   }
 
+  long runningCue;
+  // Ambience rows a newer order cut short, and the scene they belong to: finished once nothing else is waiting.
+  Dictionary<string, int> pendingAmb; string pendingAmbScene;
+  void FinishAmbience() {
+    var amb = pendingAmb; pendingAmb = null;
+    if (now == null || now.scene != pendingAmbScene || PocketBard.Window() == 0) return;
+    try {
+      cueRunning = true; runningCue = long.MaxValue; PocketBard.NewerWaiting = false; PocketBard.Stage = delegate { };
+      now = PocketBard.Switch(null, null, null, amb); lastRead = DateTime.Now;
+    } catch (Exception e) { Log("Ambience: couldn't finish the rows a newer order cut short (" + e.Message + ")"); }
+    finally { cueRunning = false; }
+  }
+  // Progress goes out in order, in the background: Pocket Bard never waits for Initia.
+  Task stageChain = Task.CompletedTask;
+  void SendStage(object id, string stage, long ms) {
+    var ini = initia; if (ini == null) return;
+    stageChain = stageChain.ContinueWith(_ => { try { ini.CueStage(Initia.D("id", id, "stage", stage, "ms", ms)).Wait(4000); } catch { } }, TaskScheduler.Default);
+  }
+
   async Task RunCue(Dictionary<string, object> cue) {
     string scene = Initia.S(cue, "scene"), state = Initia.S(cue, "state"), src = Initia.S(cue, "source"), variation = Initia.S(cue, "variation");
     // ambience: { "Location": 2, "Rain": 1, ... } (levels 0-3); absent = leave the ambience alone.
@@ -341,6 +361,11 @@ partial class BardApp : ApplicationContext {
     var done = Initia.D("id", cue["id"]);
     string via = CueVia(); object waited = cue.ContainsKey("waited") ? cue["waited"] : null;
     var sw = Stopwatch.StartNew();
+    if (scene != null || amb != null) pendingAmb = null;
+    long cid; long.TryParse(Initia.S(cue, "id"), out cid); runningCue = cid; PocketBard.NewerWaiting = false;
+    long liveAt = -1; object cueId = cue["id"];
+    PocketBard.Stage = st => { if (st == "live") { if (liveAt >= 0) return; liveAt = sw.ElapsedMilliseconds; } SendStage(cueId, st, sw.ElapsedMilliseconds); };
+    PocketBard.Interrupted = false;
     try {
       cueRunning = true; PushDeck();
       // intensity (0-100) and pause (true = pause, false = play): the cloud box's real-input controls (PocketBard.cs).
@@ -354,6 +379,10 @@ partial class BardApp : ApplicationContext {
       if (mix != null) { now = PocketBard.SetMix(mix); done["mix"] = PocketBard.LastMix; }
       if (inten != null) now = PocketBard.SetIntensity(inten.Value);
       if (pause != null) now = PocketBard.SetPlaying(!pause.Value);
+      if (PocketBard.Interrupted && amb != null) { pendingAmb = amb; pendingAmbScene = now.scene; }
+      // Was there really sound to send? null when Lore isn't sending music to a channel at all.
+      var loud = ProcLoop.Pb.Fade.Loudest(2500);
+      done["sound"] = loud == null ? null : (object)(loud.Value > 0.0005f);
       lastRead = DateTime.Now;
       pbStuckAt = DateTime.MinValue;
       Log("  done in " + sw.ElapsedMilliseconds + " ms: now " + now.scene + " / " + now.state + (PocketBard.LastNote != null ? " (" + PocketBard.LastNote + ")" : ""));
@@ -368,7 +397,7 @@ partial class BardApp : ApplicationContext {
     }
     cueRunning = false; pbPendingUntil = DateTime.MinValue; PushDeck();
     // Latency for Initia (music_cues.timing): queued -> taken (Initia's clock), Pocket Bard's switch, push or poll.
-    done["timing"] = Initia.D("waited", waited, "switch", sw.ElapsedMilliseconds, "via", via, "nudge", via == "push" ? (object)nudgeToPoll : null);
+    done["timing"] = Initia.D("waited", waited, "switch", sw.ElapsedMilliseconds, "via", via, "nudge", via == "push" ? (object)nudgeToPoll : null, "live", liveAt >= 0 ? (object)liveAt : null);
     if (waited != null) Log("  reached via " + via + " after " + waited + " ms in Initia" + (via == "push" ? " (nudge to poll " + nudgeToPoll + " ms)" : "") + ".");
     await initia.Done(done);
   }

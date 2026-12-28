@@ -47,6 +47,26 @@ public static class PocketBard {
   }
 
   static void Walk(long hwnd) { var err = PbBridge.Walk(hwnd); if (err != null) throw new Exception(err); }
+  // Only the top of the scene page: title, Pause, the four mood buttons and the Intensity slider (about a third of the
+  // tree). Other pages have no slider, so they are read whole.
+  static void WalkTop(long hwnd) { var err = PbBridge.Walk(hwnd, n => n.Role == "slider"); if (err != null) throw new Exception(err); }
+  // Between looks while waiting for Pocket Bard to react. Real clicks on the cloud box are answered fast.
+  static int LookMs { get { return RealInput ? 60 : 250; } }
+
+  // How far a change has got, for the cockpit (App.cs sends it to Initia): fading, switching, queued (Pocket Bard is
+  // waiting for the beat), live (the music asked for is what plays), ambience.
+  public static Action<string> Stage = delegate { };
+  // A newer order is waiting (Push.cs): the slow last part of this one, the ambience rows, gives way to it.
+  public static volatile bool NewerWaiting;
+  public static bool Interrupted;
+  public static long LiveMs = -1; static Stopwatch cueClock; static readonly List<string> laps = new List<string>(); static long lapAt;
+  static void Lap(string what) { if (cueClock == null) return; long t = cueClock.ElapsedMilliseconds; laps.Add(what + " " + (t - lapAt)); lapAt = t; }
+  static void Live() { if (LiveMs < 0 && cueClock != null) LiveMs = cueClock.ElapsedMilliseconds; Stage("live"); }
+
+  // The old scene goes down before the switch; Switch() always brings the music back up, also when the switch fails.
+  static void FadeOut() { Stage("fading"); ProcLoop.Pb.Fade.To(0, Fader.OutMs); }
+  static void FadeWait() { var end = DateTime.Now.AddMilliseconds(Fader.OutMs + 400); while (!ProcLoop.Pb.Fade.Down && DateTime.Now < end) PbBridge.Pump(20); }
+  static void FadeIn() { ProcLoop.Pb.Fade.To(1, Fader.InMs); }
   static PbNode Find(Func<PbNode, bool> pred) { return PbBridge.Nodes.FirstOrDefault(pred); }
   static PbNode Key(string key) { return Find(n => n.Key == key); }
   static bool On(PbNode n) { return n != null && (n.Value == "1" || n.Value == "1.0"); }
@@ -121,12 +141,22 @@ public static class PocketBard {
   }
 
   // Press a control, then wait (pumping bridge messages) until `until` is true or 4 s pass.
-  static void Press(PbNode node, string what, long hwnd, Func<bool> until) {
+  static void Press(PbNode node, string what, long hwnd, Func<bool> until, bool top = false) {
     if (node == null) throw new Exception("Not found in Pocket Bard: " + what);
     if (!PbBridge.Click(node.Index)) throw new Exception("Pocket Bard refused the click on " + what);
     var end = DateTime.Now.AddSeconds(4);
-    do { PbBridge.Pump(250); Walk(hwnd); if (until == null || until()) return; } while (DateTime.Now < end);
+    do { PbBridge.Pump(LookMs); if (top) WalkTop(hwnd); else Walk(hwnd); if (until == null || until()) return; } while (DateTime.Now < end);
     throw new Exception("Pocket Bard did not respond to " + what);
+  }
+  // Pages slide in: a real click aimed while one is still moving lands beside the control. Wait until it stays put.
+  static void Settle(long hwnd, Func<PbNode> what, bool top) {
+    if (!RealInput) return;
+    int lastY = int.MinValue; var end = DateTime.Now.AddSeconds(1.5);
+    while (DateTime.Now < end) {
+      var n = what(); int y = n == null || n.W <= 0 ? int.MinValue : n.Y;
+      if (y != int.MinValue && y == lastY) return;
+      lastY = y; PbBridge.Pump(40); if (top) WalkTop(hwnd); else Walk(hwnd);
+    }
   }
 
   // The scene page's Back button (the down arrow, top left: the first unnamed push button). A click can land while
@@ -143,7 +173,7 @@ public static class PocketBard {
       if (b == null) { PbBridge.Pump(500); continue; }
       if (!PbBridge.Click(b.Index)) { PbBridge.Pump(500); continue; }
       var end = DateTime.Now.AddSeconds(3);
-      do { PbBridge.Pump(250); Walk(hwnd); if (!SceneView()) return; } while (DateTime.Now < end);
+      do { PbBridge.Pump(LookMs); Walk(hwnd); if (!SceneView()) return; } while (DateTime.Now < end);
       PbBridge.Pump(400 * attempt);
     }
     throw new Exception("Pocket Bard did not respond to the Back button after 3 tries (" + diag + ")");
@@ -298,14 +328,65 @@ public static class PocketBard {
     long hw = Window();
     if (hw == 0) throw new Exception("Pocket Bard is not open");
     Arm(hw);
-    try { return SwitchCore(scene, state, variation, ambience); } finally { Disarm(); }
+    cueClock = Stopwatch.StartNew(); laps.Clear(); lapAt = 0; LiveMs = -1; Interrupted = false;
+    try { return SwitchCore(scene, state, variation, ambience); }
+    finally { FadeIn(); Disarm(); Log("  steps: " + string.Join(", ", laps) + " ms"); cueClock = null; }
+  }
+
+  // The quick way to a scene (the cloud box, Dec 28 2026): Pocket Bard's own search lists the scene with a "Play scene"
+  // button that starts it and opens its page in one press. Hunting for the tile took 6 to 14 seconds, most of it
+  // scrolling the library a step at a time. False when anything looks different: the library way still follows.
+  static PbNode EditField() { return Find(n => n.Role == "text" && n.W > 0 && (n.States ?? "").Contains("editable")); }
+  static PbNode PlayButtonFor(string scene) {
+    var all = PbBridge.Nodes;
+    for (int i = 0; i < all.Count; i++) {
+      if (all[i].Role != "label" || all[i].Name != scene || !all[i].Has("Scene options")) continue;
+      for (int j = i + 1; j < all.Count && j <= i + 3 && all[j].Depth > all[i].Depth; j++) if (all[j].Name == "Play scene" && all[j].W > 0) return all[j];
+    }
+    return null;
+  }
+  static bool QuickScene(string scene, long hwnd) {
+    if (SceneView()) Back(hwnd);
+    if (EditField() == null) {
+      var btn = Key("push button|Search");
+      if (btn == null || btn.W <= 0) return false;
+      Press(btn, "Search", hwnd, () => EditField() != null);
+    }
+    Settle(hwnd, EditField, false);
+    Lap("search page");
+    if (PlayButtonFor(scene) == null) {
+      if (EditField() == null || !PbBridge.SetText(EditField().Index, scene)) return false;
+      var end = DateTime.Now.AddSeconds(3);
+      do { PbBridge.Pump(LookMs); Walk(hwnd); } while (PlayButtonFor(scene) == null && DateTime.Now < end);
+    }
+    if (PlayButtonFor(scene) == null) { Log("Quick scene: '" + scene + "' has no Play button in Pocket Bard's search"); return false; }
+    Settle(hwnd, () => PlayButtonFor(scene), false);
+    Lap("found");
+    FadeOut(); FadeWait();
+    Lap("fade");
+    Stage("switching");
+    Press(PlayButtonFor(scene), "Play scene for '" + scene + "'", hwnd, () => SceneView() && SceneTitle() == scene, true);
+    Lap("scene page");
+    return true;
   }
   static PbNow SwitchCore(string scene, string state, string variation, Dictionary<string, int> ambience) {
     LastNote = null; SearchFailed = false; Scrolled = false;
     long hwnd = Window();
     if (hwnd == 0) throw new Exception("Pocket Bard is not open");
     Walk(hwnd);
-    if (!string.IsNullOrEmpty(scene) && !(SceneView() && SceneTitle() == scene)) {
+    Stage("switching");
+    bool newScene = !string.IsNullOrEmpty(scene) && !(SceneView() && SceneTitle() == scene);
+    if (newScene && !SceneView()) {
+      // It's the scene already on, with another page in front: open its page instead of starting it over.
+      var on = NowPlayingBar();
+      if (on != null && on.Name == scene) { Press(on, "the now-playing bar", hwnd, () => SceneView() && SceneTitle() == scene); newScene = false; }
+    }
+    bool faded = newScene, quick = false;
+    if (newScene && RealInput) {
+      try { quick = QuickScene(scene, hwnd); } catch (Exception e) { Log("Quick scene: " + e.Message + "; going through the library"); }
+      if (!quick) Walk(hwnd);
+    }
+    if (newScene && !quick && !(SceneView() && SceneTitle() == scene)) {
       if (SceneView()) Back(hwnd);
       LeaveSearch(hwnd);
       var lib = Key("page tab|Library");
@@ -326,6 +407,7 @@ public static class PocketBard {
         throw new Exception("Scene '" + scene + "' isn't in Pocket Bard's library (searched and scrolled). Download it in Pocket Bard first.");
       }
       tile = InView(tile, scene, hwnd);
+      FadeOut(); FadeWait(); Stage("switching");
       Press(tile, "the '" + scene + "' tile", hwnd, () => { var b = NowPlayingBar(); return (b != null && b.Name == scene) || (SceneView() && SceneTitle() == scene) || DetailPage(scene); });
       // A real click on a tile (the cloud box) opens the scene's details page (Preview / Play, the ambiences it adds);
       // the bridge's click action plays it straight away. Press that page's Play.
@@ -350,24 +432,51 @@ public static class PocketBard {
       // and only selected later. That is the click working (box, bridge only, 18 Dec 2026: Enemy Base / Victory).
       string st = state;
       Func<PbNode> mood = () => Key("radio button|" + st) ?? Find(n => n.Role == "radio button" && n.Name != null && n.Name.StartsWith(st + " ", StringComparison.OrdinalIgnoreCase) && n.W > 0);
+      if (faded) Settle(hwnd, mood, true);
       Func<bool> moodSet = () => { var m = mood(); return m != null && (On(m) || m.Name != st); };
       // A paused scene greys its mood buttons out and a real click on one does nothing (box pass, 17 Dec 2026): play first.
       if (!moodSet() && Key("push button|Play") != null) Press(Key("push button|Play"), "Play", hwnd, () => Key("push button|Pause") != null);
       // Right after a scene change a mood click can land while Pocket Bard is still settling and be dropped: press again.
       for (int attempt = 1; !moodSet(); attempt++) {
-        try { Press(mood(), "the " + state + " button", hwnd, moodSet); }
+        try { Press(mood(), "the " + state + " button", hwnd, moodSet, true); }
         catch { if (attempt >= 3) throw; PbBridge.Pump(500 * attempt); Walk(hwnd); }
       }
+      // Queued for the beat: it isn't playing yet, so don't say so. Under a fade the wait is kept short.
+      if (!On(mood())) {
+        Stage("queued");
+        var end = DateTime.Now.AddMilliseconds(faded ? 2500 : 12000);
+        while (!On(mood()) && DateTime.Now < end && !NewerWaiting) { PbBridge.Pump(LookMs); WalkTop(hwnd); }
+        if (!On(mood()) && !faded && !NewerWaiting) LastNote = "Pocket Bard has " + state + " queued and hadn't started it after 12 s";
+      }
+      Lap("track");
     }
-    if (!string.IsNullOrEmpty(variation) || ambience != null) LastNote = SetSound(hwnd, variation, ambience);
-    else if (!string.IsNullOrEmpty(scene) || !string.IsNullOrEmpty(state)) {
+    if (!string.IsNullOrEmpty(scene) || !string.IsNullOrEmpty(state)) {
       // A cue means "play this": a paused scene starts (Pocket Bard keeps a tile paused if it was paused before).
       if (!SceneView()) { var bar = NowPlayingBar(); if (bar != null) Press(bar, "the now-playing bar", hwnd, SceneView); }
       var play = Key("push button|Play");
       if (play != null) Press(play, "Play", hwnd, () => Key("push button|Pause") != null);
+      FadeIn();
+      if (LastNote == null) Live();
+    }
+    if (faded) Levels.Clear(); // a scene comes up with its own ambience, whatever it had before
+    if (!string.IsNullOrEmpty(variation) || ambience != null) {
+      Stage("ambience");
+      string scn = SceneView() ? SceneTitle() : NowPlayingBar() != null ? NowPlayingBar().Name : null;
+      // The levels Lore set last on this scene are still there: nothing to scroll through (2 s saved on every track change).
+      bool same = string.IsNullOrEmpty(variation) && scn != null && LevelsOf == scn && ambience.All(a => Levels.ContainsKey(a.Key) && Levels[a.Key] == a.Value);
+      if (!same) {
+        if (LevelsOf != scn) Levels.Clear();
+        LevelsOf = scn;
+        string n = SetSound(hwnd, variation, ambience);
+        if (n != null) LastNote = LastNote == null ? n : LastNote + "; " + n;
+      }
+      if (LiveMs < 0) Live();
+      Lap("ambience");
     }
     return Read(hwnd);
   }
+  // The ambience levels Lore left on the scene that's playing (row -> 0-3).
+  static readonly Dictionary<string, int> Levels = new Dictionary<string, int>(); static string LevelsOf;
 
   // The scene page's sound bed (Variation) and ambience rows. Ambience rows are labels with three radio children
   // named I, II, III right after them (value 1 = that level is on; clicking the active level turns it off).
@@ -411,6 +520,7 @@ public static class PocketBard {
       // Bard's own window, no focus change), and repeat until nothing new shows; then scroll back to the top.
       var seen = new List<string>(); int scrolled = 0; string lastNames = null;
       for (int pass = 0; pass < 12; pass++) {
+        if (NewerWaiting) { Interrupted = true; Log("Ambience: stopped for a newer order"); break; }
         var all = PbBridge.Nodes;
         var rows = new List<int>();
         for (int i = 0; i + 3 < all.Count; i++)
@@ -422,13 +532,15 @@ public static class PocketBard {
           seen.Add(name);
           int want; if (!ambience.TryGetValue(name, out want)) want = 0;
           int have = 0; for (int k = 1; k <= 3; k++) if (On(all[r + k])) have = k;
+          Levels[name] = want;
           if (want == have) continue;
           int idx = want == 0 ? r + have : r + want;   // click the active level to turn it off, or the wanted level
           string label = name + " " + (want == 0 ? "off" : new[] { "", "I", "II", "III" }[want]);
-          if (!PbBridge.Click(all[idx].Index)) { notes.Add("refused: " + label); continue; }
+          if (!PbBridge.Click(all[idx].Index)) { notes.Add("refused: " + label); Levels.Remove(name); continue; }
           clicked = true; PbBridge.Pump(300);
         }
         if (clicked) Walk(hwnd);
+        if (ambience.Count > 0 && ambience.Keys.All(seen.Contains)) break; // every row Initia named is done
         string names = string.Join("|", PbBridge.Nodes.Where(n => n.Role == "label" || n.Role == "radio button").Select(n => n.Name + "@" + n.Y));
         if (names == lastNames && pass > 0) break;   // the page didn't move: we're at the bottom
         lastNames = names;
@@ -443,7 +555,7 @@ public static class PocketBard {
         Log("Ambience: scrolled " + scrolled + " steps, reached " + seen.Count + " rows");
       }
       var missing = ambience.Where(a => a.Value > 0 && !seen.Contains(a.Key)).Select(a => a.Key).ToList();
-      if (missing.Count > 0) notes.Add("not reached even after scrolling: " + string.Join(", ", missing));
+      if (missing.Count > 0 && !Interrupted) notes.Add("not reached even after scrolling: " + string.Join(", ", missing));
     }
     return notes.Count > 0 ? string.Join("; ", notes) : null;
   }
@@ -523,6 +635,7 @@ public static class PocketBard {
     Walk(hwnd);
     bool wasSceneView = SceneView();
     if (wasSceneView) Back(hwnd);
+    LeaveSearch(hwnd); // a quick scene change leaves the Search page behind the scene
     var lib = Key("page tab|Library");
     if (lib != null && !lib.States.Contains("selected")) Press(lib, "the Library tab", hwnd, () => Key("page tab|Scenes") != null);
     var start = Find(n => n.Role == "page tab" && (n.Name == "Scenes" || n.Name == "Ambiences" || n.Name == "One-shots") && n.States.Contains("selected"));
@@ -701,19 +814,22 @@ public static class PocketBard {
         var k = want.Keys.FirstOrDefault(x => string.Equals(x, name, StringComparison.OrdinalIgnoreCase) || string.Equals(x.Replace("-", ""), name.Replace("-", ""), StringComparison.OrdinalIgnoreCase));
         if (k == null) continue;
         int goal = Math.Max(0, Math.Min(100, want[k]));
-        double aim = goal;
+        double aim = goal; int inset = 12;
         for (int attempt = 1; attempt <= 3; attempt++) {
           var sl = MixSliders()[i];
           if (sl == null || sl.W <= 0) { DumpTree("no " + name + " slider"); throw new Exception("Couldn't find Pocket Bard's " + name + " Volume slider"); }
           var have = ValueOf(sl);
           if (have != null && Math.Abs(have.Value - goal) <= 2) break;
           double frac = Math.Max(0.0, Math.Min(1.0, aim / 100.0));
-          int x = (int)Math.Round((sl.X + 2 + (sl.W - 4) * frac) * sc), y = (int)Math.Round((sl.Y + sl.H / 2.0) * sc);
+          // The track starts about 12 px inside the control: a click nearer the edge does nothing, so 0 never took
+          // (box, 28 Dec 2026: +8 px ignored, +14 px gave 0.6).
+          int x = (int)Math.Round((sl.X + inset + (sl.W - 2 * inset) * frac) * sc), y = (int)Math.Round((sl.Y + sl.H / 2.0) * sc);
           Hands.ClickAt(x, y);
           PbBridge.Pump(300); Walk(hwnd);
           var got = ValueOf(MixSliders()[i]);
           if (got == null) break;
           if (Math.Abs(got.Value - goal) <= 2) break;
+          if (have != null && Math.Abs(got.Value - have.Value) < 0.01) inset += 4; // the click missed the track
           aim = Math.Max(0, Math.Min(100, aim + (goal - got.Value)));
           if (attempt == 3) misses.Add(name + " ended at " + Math.Round(got.Value));
         }
@@ -825,10 +941,16 @@ public static class PocketBard {
         now = SetMix(w); break;
       }
       case "play": now = SetPlaying(true); break;
+      // How loud Pocket Bard was, and how loud Lore sent it on, over the last seconds (0-30).
+      case "levels": {
+        int sec; if (!int.TryParse(S("seconds"), out sec)) sec = 10;
+        return new Dictionary<string, object> { { "capturing", ProcLoop.Pb.Fade.Running }, { "level", ProcLoop.Pb.Fade.Level }, { "history", ProcLoop.Pb.Fade.History(Math.Max(1, Math.Min(30, sec)) * 1000) } };
+      }
       case "back": if (hwnd == 0) throw new Exception("Pocket Bard is not open"); Arm(hwnd); try { Walk(hwnd); Back(hwnd); } finally { Disarm(); } now = Read(hwnd); break;
       default: throw new Exception("pb action must be read, place, switch, intensity, pause, play or back");
     }
     var d = now.ToJson(); if (LastNote != null) d["note"] = LastNote;
+    if (action == "switch") { d["liveMs"] = LiveMs; d["steps"] = string.Join(", ", laps); }
     return d;
   }
 }
