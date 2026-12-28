@@ -500,6 +500,8 @@ public sealed class LoopSource {
   int head, count; bool primed;
   readonly object rg = new object();
 
+  public readonly Meter Level = new Meter();
+
   bool wasPlaying; int lastPush;
   // A gap only counts while the app is playing (it delivered in the last 2 s): a paused app isn't skipping.
   bool Live { get { return wasPlaying && unchecked(Environment.TickCount - lastPush) < 2000; } }
@@ -521,13 +523,62 @@ public sealed class LoopSource {
   public int TakeShort() { lock (rg) { int n = shortFrames; shortFrames = 0; return n; } }
   public void PullInto(float[] acc) {
     lock (rg) {
-      if (!primed) { if (Live) shortFrames++; return; }
+      if (!primed) { if (Live) shortFrames++; Level.Add(0, 0); return; }
       int n = Math.Min(acc.Length, count);
-      for (int i = 0; i < n; i++) acc[i] += ring[(head + i) % Cap];
+      double sum = 0;
+      for (int i = 0; i < n; i++) { float v = ring[(head + i) % Cap]; acc[i] += v; sum += v * v; }
+      Level.Add(sum, n);
       head = (head + n) % Cap; count -= n;
       wasPlaying = true;
       if (n < acc.Length && Live) shortFrames++;
       if (count == 0 && n < acc.Length) primed = false;
     }
+  }
+}
+
+// How loud an app has been over the last seconds, measured on the copy Lore captures. It only listens: the sound goes on
+// untouched. After a music change it answers "is anything really playing?" for the cockpit.
+public sealed class Meter {
+  readonly object g = new object();
+  const int Keep = 1500;                          // 30 s of 20 ms frames: when, and how loud (RMS, 0-1)
+  readonly int[] at = new int[Keep]; readonly float[] rms = new float[Keep]; int used;
+  int lastRun = Environment.TickCount - 100000;
+
+  // Is sound being captured right now?
+  public bool Running { get { lock (g) return unchecked(Environment.TickCount - lastRun) < 400; } }
+  public void Add(double sumOfSquares, int samples) {
+    lock (g) {
+      lastRun = Environment.TickCount;
+      int i = used++ % Keep; at[i] = lastRun; rms[i] = samples > 0 ? (float)Math.Sqrt(sumOfSquares / samples) : 0;
+    }
+  }
+  // 16-bit sound from a virtual cable.
+  public void Add16(byte[] b, int n) {
+    double sum = 0; int samples = n / 2;
+    for (int i = 0; i < samples; i++) { double v = (short)(b[2 * i] | b[2 * i + 1] << 8) / 32768.0; sum += v * v; }
+    Add(sum, samples);
+  }
+  // The loudest it was in the last `ms`; null when nothing is being captured.
+  public float? Loudest(int ms) {
+    if (!Running) return null;
+    lock (g) {
+      float m = 0; int now = Environment.TickCount;
+      for (int k = 0; k < Math.Min(used, Keep); k++) if (unchecked(now - at[k]) <= ms) m = Math.Max(m, rms[k]);
+      return m;
+    }
+  }
+  // For checking a change by its numbers: [ms ago, level] every 100 ms, newest last.
+  public List<object> History(int ms) {
+    var r = new List<object>();
+    lock (g) {
+      int now = Environment.TickCount; float a = 0; int c = 0;
+      for (int k = Math.Min(used, Keep); k >= 1; k--) {
+        int i = (used - k) % Keep, ago = unchecked(now - at[i]);
+        if (ago > ms) continue;
+        a = Math.Max(a, rms[i]);
+        if (++c == 5) { r.Add(new object[] { ago, Math.Round(a, 4) }); a = 0; c = 0; }
+      }
+    }
+    return r;
   }
 }

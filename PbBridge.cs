@@ -77,8 +77,11 @@ public static class PbBridge {
   }
 
   // Walk Pocket Bard's whole accessibility tree. Returns an error text, or null when it worked.
-  public static string Walk(long hwnd) {
-    Clear();
+  // stop: end the walk after the first control it says yes to (the top of a page is often all a check needs, and every
+  // control costs several round trips to Java).
+  static Func<PbNode, bool> stopAt; static bool stopped;
+  public static string Walk(long hwnd, Func<PbNode, bool> stop = null) {
+    Clear(); stopAt = stop; stopped = false;
     IntPtr h = new IntPtr(hwnd);
     if (!isJavaWindow(h)) return "Pocket Bard's window is not visible to the Java Access Bridge (is the bridge enabled?)";
     long root;
@@ -110,7 +113,8 @@ public static class PbBridge {
     }
     if ((ifaces & 1) != 0) { var s = new StringBuilder(256); currentValue(vm, ac, s, 256); n.Value = s.ToString(); }
     Nodes.Add(n); Acs.Add(ac);
-    for (int i = 0; i < n.Children && Nodes.Count < CAP; i++) {
+    if (stopAt != null && stopAt(n)) { stopped = true; return; }
+    for (int i = 0; i < n.Children && Nodes.Count < CAP && !stopped; i++) {
       long c = childAt(vm, ac, i);
       if (c == 0) continue;
       refs.Add(c);

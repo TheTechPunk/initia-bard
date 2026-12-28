@@ -23,6 +23,9 @@ namespace LoreDesktop.Tests {
       Assert.False(PushLink.IsCue("{\"t\":\"hello\",\"at\":1}"));
       Assert.False(PushLink.IsCue("pong"));
       Assert.False(PushLink.IsCue(null));
+      Assert.Equal(7, PushLink.CueId("{\"t\":\"cue\",\"id\":7,\"at\":1}"));
+      Assert.Equal(0, PushLink.CueId("pong"));
+      Assert.Equal(0, PushLink.CueId(null));
     }
 
     static int FreePort() { var l = new TcpListener(IPAddress.Loopback, 0); l.Start(); int p = ((IPEndPoint)l.LocalEndpoint).Port; l.Stop(); return p; }
