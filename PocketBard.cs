@@ -342,9 +342,14 @@ public static class PocketBard {
   }
   static bool QuickScene(string scene, long hwnd) {
     if (SceneView()) Back(hwnd);
+    // Right after Back the page under the scene isn't there yet: neither the search box nor its button shows for a moment
+    // (box, 28 Dec 2026: every second scene change fell through to the library and failed).
+    Func<PbNode> button = () => { var b = Key("push button|Search"); return b != null && b.W > 0 ? b : null; };
+    var ready = DateTime.Now.AddSeconds(3);
+    while (EditField() == null && button() == null && DateTime.Now < ready) { PbBridge.Pump(LookMs); Walk(hwnd); }
     if (EditField() == null) {
-      var btn = Key("push button|Search");
-      if (btn == null || btn.W <= 0) return false;
+      var btn = button();
+      if (btn == null) { Log("Quick scene: no search on this page"); return false; }
       Press(btn, "Search", hwnd, () => EditField() != null);
     }
     Settle(hwnd, EditField, false);
@@ -376,8 +381,11 @@ public static class PocketBard {
     }
     bool fresh = newScene, quick = false;
     if (newScene && RealInput) {
-      try { quick = QuickScene(scene, hwnd); } catch (Exception e) { Log("Quick scene: " + e.Message + "; going through the library"); }
-      if (!quick) Walk(hwnd);
+      // Twice before the library: that way is slow, and a page caught mid-slide is the usual reason.
+      for (int attempt = 1; attempt <= 2 && !quick; attempt++) {
+        try { quick = QuickScene(scene, hwnd); } catch (Exception e) { Log("Quick scene: " + e.Message); }
+        if (!quick) { Walk(hwnd); if (SceneView() && SceneTitle() == scene) break; }
+      }
     }
     if (newScene && !quick && !(SceneView() && SceneTitle() == scene)) {
       if (SceneView()) Back(hwnd);
