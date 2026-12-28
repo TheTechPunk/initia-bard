@@ -53,7 +53,7 @@ public class Initia {
   public Task<Dictionary<string, object>> PairCheck(string pairId) { return SendAsync("POST", "/bard/pair/check", D("pair_id", pairId)); }
   public Task<Dictionary<string, object>> Poll(Dictionary<string, object> body) { body["version"] = Version; return SendAsync("POST", "/bard/poll", body); }
   public Task<Dictionary<string, object>> Done(Dictionary<string, object> body) { body["version"] = Version; return SendAsync("POST", "/bard/done", body); }
-  // How far a music change has got (fading, switching, queued, live, ambience), for the cockpit's live line.
+  // How far a music change has got (switching, queued, live, ambience), for the cockpit's live line.
   public Task<Dictionary<string, object>> CueStage(Dictionary<string, object> body) { return SendAsync("POST", "/bard/cue/stage", body); }
   public Task<Dictionary<string, object>> Errors(List<Dictionary<string, object>> reports) { return SendAsync("POST", "/bard/errors", D("version", Version, "reports", reports)); }
   public Task<Dictionary<string, object>> PortraitDone(Dictionary<string, object> body) { body["version"] = Version; return SendAsync("POST", "/bard/portrait/done", body); }

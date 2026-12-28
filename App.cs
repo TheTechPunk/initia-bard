@@ -381,7 +381,7 @@ partial class BardApp : ApplicationContext {
       if (pause != null) now = PocketBard.SetPlaying(!pause.Value);
       if (PocketBard.Interrupted && amb != null) { pendingAmb = amb; pendingAmbScene = now.scene; }
       // Was there really sound to send? null when Lore isn't sending music to a channel at all.
-      var loud = ProcLoop.Pb.Fade.Loudest(2500);
+      var loud = ProcLoop.Pb.Level.Loudest(2500);
       done["sound"] = loud == null ? null : (object)(loud.Value > 0.0005f);
       lastRead = DateTime.Now;
       pbStuckAt = DateTime.MinValue;
