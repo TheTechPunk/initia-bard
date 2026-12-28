@@ -176,6 +176,7 @@ public static class Audio {
             int n = Marshal.ReadInt32(hdrs[next], OffRecorded);
             if (n > 0) {
               Marshal.Copy(Marshal.ReadIntPtr(hdrs[next], 0), buf, 0, n);
+              ProcLoop.Pb.Level.Add16(buf, n);
               var s = sink;
               try { if (s != null) { s.Write(buf, 0, n); s.Flush(); } }
               catch (Exception e) { error = "The ears stopped taking audio (" + e.Message + ")"; running = false; break; }
