@@ -257,8 +257,8 @@ partial class BardApp {
 
   async Task FaceCmd(string cmd, FaceWindow from, string id) {
     Dictionary<string, object> r;
-    if ((cmd == "talk.tap" || cmd == "mark.tap") && !DeckOn) r = Fail("Lore's ears aren't connected yet.");
-    else if (cmd == "undo.last" || cmd == "talk.tap" || cmd == "mark.tap" || cmd == "pb.next" || cmd == "pb.prev" || cmd == "combat.toggle")
+    if (cmd == "mark.tap" && !DeckOn) r = Fail("Lore's ears aren't connected yet.");
+    else if (cmd == "undo.last" || cmd == "mark.tap" || cmd == "pb.next" || cmd == "pb.prev" || cmd == "combat.toggle")
       r = await DeckCommand(cmd, new Dictionary<string, object>(), new LocalApi.Client { name = "face" });
     else r = Fail("Unknown command.");
     r["t"] = "ack"; r["id"] = id;
@@ -314,7 +314,6 @@ partial class BardApp {
     if (!faceWin.Visible && DateTime.Now >= hiddenUntil && !dragging && !codexYield) { using (new DpiScope()) faceWin.Show(); ReshapeFace(); }
     if ((DateTime.Now - lastTopmost).TotalSeconds >= 3) { lastTopmost = DateTime.Now; faceWin.KeepOnTop(); if (glyph != null) glyph.KeepOnTop(); }
     if (glyph != null && glyphReady && !dragging) { bool show = faceWin.Visible; if (show && !glyph.Visible) glyph.ShowGlyph(); else if (!show && glyph.Visible) glyph.Hide(); }
-    Mic.SetFaceUp(faceWin.Visible || codexYield); // Hey Lore keeps listening; his answers show in Codex
     PushFace(false);
     if ((DateTime.Now - lastPresence).TotalSeconds >= 30) { lastPresence = DateTime.Now; var _ = Presence(); }
   }

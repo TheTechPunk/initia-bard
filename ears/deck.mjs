@@ -1,7 +1,6 @@
-// Lore's ears as a client of the Lore Local API (Initia Bard's LocalApi.cs, LOCAL_API.md): the Stream Deck's Lore key
-// opens a command window here (tap to talk), the Mark key a spoken-note window, and we tell Initia Bard what Lore is
-// doing (listening, thinking, speaking) so the key shows his face. The API exists only while the Director has
-// "Stream Deck keys" ticked in Initia Bard's tray menu; until then this just checks for local-api.json now and then.
+// Lore's ears as a client of the Lore Local API (Initia Bard's LocalApi.cs, LOCAL_API.md): we tell Lore Desktop what Lore
+// is doing (recording, paused, speaking) and whether the Director is talking, for his face. The API exists only while
+// the face or "Lore Local API" is on; until then this just checks for local-api.json now and then.
 import WebSocket from "ws";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";

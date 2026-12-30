@@ -1,9 +1,8 @@
 // The Lore Local API's commands (LocalApi.cs, LOCAL_API.md): the face's right-click menu, the tray and the ears use
 // them. (Its first client, the Stream Deck plugin, was deleted 2026-12-16.) Off until the face starts it or the
 // Director ticks "Lore Local API" in the tray menu. Keeps the state the keys show and runs their commands:
-//   talk.tap  -> Lore's ears open a command window (they're a client of the same API)
 //   pb.next / pb.prev / combat.toggle -> POST /bard/deck; Initia queues a silent music cue and we poll at once
-//   mark.tap  -> POST /bard/lore/mark (queued on this PC when Initia can't take it) + a 3 s spoken-note window
+//   mark.tap  -> POST /bard/lore/mark (queued on this PC when Initia can't take it)
 //   undo.last -> POST /bard/lore/undo-last
 using System;
 using System.Collections.Generic;
@@ -126,7 +125,7 @@ partial class BardApp {
     Log("Stream Deck: " + cmd + " (" + from.name + ")");
     try {
       switch (cmd) {
-        case "talk.tap": return TalkTap();
+        case "talk.tap": return Fail("Talking to Lore hands-free was removed. Type to him instead.");
         case "pb.next": case "pb.prev": return await Music(cmd);
         case "combat.toggle": return await CombatToggle();
         case "mark.tap": return await MarkTap();
@@ -138,13 +137,6 @@ partial class BardApp {
       if (e.Status == 404 || e.Status == 501) return Fail("Initia doesn't know that key yet (update pending).");
       return Fail(e.Message);
     } finally { PushDeck(); }
-  }
-
-  Dictionary<string, object> TalkTap() {
-    if (EarsFace() == "listening") { api.SendToEars(Initia.D("t", "ears", "cmd", "cancel")); earsFace = null; return Ok(Initia.D("cancelled", true)); }
-    if (!api.SendToEars(Initia.D("t", "ears", "cmd", "talk", "ms", 8000))) return Fail("Lore's ears aren't running.");
-    earsFace = "listening"; earsFaceAt = DateTime.Now; // the ears confirm (or correct) in a moment
-    return Ok();
   }
 
   async Task<Dictionary<string, object>> Music(string cmd) {
@@ -167,7 +159,7 @@ partial class BardApp {
     return Ok(Initia.D("state", Initia.S(r, "state")));
   }
 
-  // Mute Lore: off the record (no recording, no Hey Lore) until pressed again.
+  // Mute Lore: off the record (no recording) until pressed again.
   internal bool LorePaused { get { return earsPaused == true || (earsPaused == null && ServerFlag("paused")); } }
   async Task<Dictionary<string, object>> PauseToggle() {
     bool on = !LorePaused;
@@ -179,14 +171,11 @@ partial class BardApp {
 
   async Task<Dictionary<string, object>> MarkTap() {
     long at = Ms();
-    // The note window opens first: the Director may already be talking.
-    if (api != null && api.EarsConnected) api.SendToEars(Initia.D("t", "ears", "cmd", "note", "ms", 3000, "at", at));
     Dictionary<string, object> r = null; string why = null;
     try { r = await initia.LoreMark(Initia.D("at", at)); }
     catch (InitiaException e) { why = e.Status == 404 ? "Initia's marks aren't there yet" : e.Message; }
     if (r != null && Equals(r.ContainsKey("ok") ? r["ok"] : null, true)) {
       int n; if (int.TryParse(Initia.S(r, "count"), out n)) marksCount = n; else marksCount++;
-      if (api != null && api.EarsConnected) api.SendToEars(Initia.D("t", "ears", "cmd", "note.id", "at", at, "markId", Initia.S(r, "id")));
       return Ok(Initia.D("id", Initia.S(r, "id"), "count", marksCount + PendingMarks().Count));
     }
     // Initia's notes are off or out of reach: keep the mark here and send it later.

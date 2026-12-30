@@ -336,9 +336,6 @@ partial class BardApp {
       list.Add(FaceOn ? Check("mod:face", "modules", "Face", "green", "On", null, null) : Check("mod:face", "modules", "Face", "off", "Off", "face.on", "Turn on"));
       list.Add(DeckOn ? Check("mod:api", "modules", "Local API", "green", "Running", null, null)
         : FaceOn || settings.localApi ? Check("mod:api", "modules", "Local API", "red", "Not running", "api.on", "Start") : Check("mod:api", "modules", "Local API", "off", "Off (Stream Deck keys off)", null, null));
-      var mic = Mic.Settings;
-      list.Add(!mic.on ? Check("mod:mic", "modules", "Local mic", "off", "Off in Config", null, null)
-        : (Mic.Status ?? "").StartsWith("on") ? Check("mod:mic", "modules", "Local mic", "green", Mic.Status, null, null) : Check("mod:mic", "modules", "Local mic", "amber", Mic.Status, null, null));
     }
 
     // Initia.

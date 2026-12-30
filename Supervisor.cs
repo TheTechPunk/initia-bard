@@ -1,5 +1,5 @@
 // Lore Desktop 2.0: modules that heal themselves (Crew B, 2026-12-03).
-// Pocket Bard's bridge (pb), Lore's face (face), the Local API (api), Lore's ears (ears) and the local mic (mic) each
+// Pocket Bard's bridge (pb), Lore's face (face), the Local API (api) and Lore's ears (ears) each
 // run under this supervisor. Once a second (on the UI thread) it asks every module "are you healthy?":
 //   - null               healthy (green)
 //   - Supervisor.Off     turned off in the settings (off): nothing to heal

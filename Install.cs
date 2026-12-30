@@ -195,7 +195,7 @@ class InstallForm : Form {
     if (Brand.IsLore) {
       bool found = File.Exists(Path.Combine(Setup.Home, "settings.json"));
       var info = new LinkLabel { Left = 18, Top = y + 4, Width = 450, Height = 22 };
-      info.Text = found ? "Found your " + Brand.OldApp + " setup: pairing, face, mic and Stream Deck come along." : "New PC? Import a .loreconfig from your other PC first...";
+      info.Text = found ? "Found your " + Brand.OldApp + " setup: pairing, face and Stream Deck come along." : "New PC? Import a .loreconfig from your other PC first...";
       if (!found) info.LinkClicked += delegate { if (ConfigTransfer.ImportWithDialog(null)) { info.Text = "Imported. Pair this PC after installing (Setup opens)."; face.Checked = FacePrefs.Load().on; } };
       else info.LinkArea = new LinkArea(0, 0);
       Controls.Add(info); y += 28; Height += 28;

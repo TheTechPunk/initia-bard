@@ -4,9 +4,7 @@ BuildInfo.cs
 version.json
 node_modules/
 ears/InitiaBard/
-ears/model
 wv2/
-ears/kws-model
 desktop/bin/
 desktop/obj/
 out/
