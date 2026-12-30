@@ -73,6 +73,7 @@ partial class BardApp {
   /* ---------------- health checks: null = healthy, Supervisor.Off = meant to be off, else the problem ---------------- */
 
   string PbCheck() {
+    if (StandingBy) return Supervisor.Off; // StandBy.cs: the music host drives Pocket Bard
     if (!PbBridge.Ready) return "the Java Access Bridge isn't loaded";
     long hwnd = PocketBard.Window();
     Supervisor.Note("pb", hwnd == 0 ? "Pocket Bard closed" : PbStuck ? "Pocket Bard isn't answering clicks" : null);
@@ -81,6 +82,7 @@ partial class BardApp {
   }
 
   string EarsCheck() {
+    if (StandingBy) return Supervisor.Off; // StandBy.cs: the music host records
     if (Setup.Unprotect(settings.deviceKey) == null) return Supervisor.Off;
     if (Ears.Installing) { Supervisor.Note("ears", "installing or updating"); return null; }
     Supervisor.Note("ears", null);
@@ -122,6 +124,7 @@ partial class BardApp {
     d["deck"] = settings != null && settings.localApi;
     d["apiClients"] = api != null ? api.Count : 0;
     d["earsConnected"] = api != null && api.EarsConnected;
+    d["standby"] = standby;
     d["earsState"] = Ears.State;
     d["codexRunning"] = codexRunning;
     d["diagQueued"] = Diag.Queued;

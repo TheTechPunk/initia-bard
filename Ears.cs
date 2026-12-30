@@ -25,6 +25,7 @@ public static class Ears {
   static string Marker { get { return Path.Combine(Dir, "installed.txt"); } }
   static Process proc; static bool stopping; static string url, key; static DateTime lastStart = DateTime.MinValue; static int quickExits;
   public static string State = "not started";
+  public static volatile bool Blocked; // StandBy.cs: another computer records, so the ears never run here
   static int installing;
   public static bool Installing { get { return installing == 1; } }
   public static bool Running { get { var p = proc; try { return p != null && !p.HasExited; } catch { return false; } } }
@@ -32,6 +33,7 @@ public static class Ears {
   // Install or update from the release, then (re)start. Safe to call again: does nothing when current and running.
   public static async Task Ensure(string initiaUrl, string deviceKey) {
     url = initiaUrl; key = deviceKey;
+    if (Blocked) return;
     // One install at a time (the supervisor and the hourly update check can both ask).
     if (System.Threading.Interlocked.Exchange(ref installing, 1) == 1) return;
     try {
@@ -41,7 +43,7 @@ public static class Ears {
       BardApp.Log("Lore's ears: couldn't install or update (" + e.Message + ").");
       if (!File.Exists(Path.Combine(Dir, "node.exe"))) { State = "not installed: " + e.Message; return; }
     } finally { System.Threading.Interlocked.Exchange(ref installing, 0); }
-    if (proc == null || proc.HasExited) Start();
+    if (!Blocked && (proc == null || proc.HasExited)) Start();
   }
 
   static bool InstallIfNeeded() {
