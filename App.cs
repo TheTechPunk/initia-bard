@@ -382,6 +382,7 @@ partial class BardApp : ApplicationContext {
       if (mix != null) { now = PocketBard.SetMix(mix); done["mix"] = PocketBard.LastMix; }
       if (inten != null) now = PocketBard.SetIntensity(inten.Value);
       if (pause != null) now = PocketBard.SetPlaying(!pause.Value);
+      if (mix != null || inten != null || pause != null) PocketBard.Stage("live"); // these are done when they return
       if (PocketBard.Interrupted && amb != null) { pendingAmb = amb; pendingAmbScene = now.scene; }
       // Was there really sound to send? null when Lore isn't sending music to a channel at all.
       var loud = ProcLoop.Pb.Level.Loudest(2500);
